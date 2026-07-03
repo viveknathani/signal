@@ -1,6 +1,6 @@
-mod events;
 mod runtime;
 mod state;
+mod storage;
 pub mod types;
 
 use runtime::build_runtime;
@@ -26,7 +26,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let runtime = build_runtime(app.handle().clone());
+            let runtime = build_runtime(app.handle().clone())
+                .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
             app.manage(runtime);
             Ok(())
         })

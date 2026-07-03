@@ -1,20 +1,34 @@
+use serde::Deserialize;
 use serde::Serialize;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum AppEvent {
+    Config(ConfigEvent),
+    Throughput(ThroughputSample),
+    Connectivity(ConnectivitySample),
+    InterfaceSnapshot(NetworkInterfaceSnapshot),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ConfigEvent {
+    SelectedInterfaceChanged(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NetworkInterface {
     pub id: String,
     pub kind: InterfaceKind,
     pub display_name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum InterfaceKind {
     Wifi,
     Ethernet,
     ThunderBolt,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NetworkInterfaceSnapshot {
     pub id: String,
     pub kind: InterfaceKind,
@@ -30,7 +44,7 @@ pub struct NetworkInterfaceSnapshot {
     pub probes: Vec<ConnectivitySample>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum InterfaceStatus {
     Active,
     Disconnected,
@@ -38,20 +52,20 @@ pub enum InterfaceStatus {
     Unknown,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IpAddress {
     pub addr: String,
     pub family: IpFamily,
     pub scope: IpScope,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum IpFamily {
     V4,
     V6,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum IpScope {
     Private,
     LinkLocal,
@@ -60,7 +74,7 @@ pub enum IpScope {
     Unknown,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThroughputSample {
     pub interface_id: String,
     pub timestamp_ms: i64,
@@ -72,7 +86,7 @@ pub struct ThroughputSample {
     pub tx_errors_per_sec: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WifiSnapshot {
     pub ssid: Option<String>,
     pub tx_rate_mbps: Option<f64>,
@@ -80,7 +94,7 @@ pub struct WifiSnapshot {
     pub standard: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectivitySample {
     pub id: ProbeId,
     pub timestamp_ms: i64,
@@ -89,7 +103,7 @@ pub struct ConnectivitySample {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProbeId {
     Gateway,
     Internet,
@@ -97,7 +111,7 @@ pub enum ProbeId {
     Http,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProbeStatus {
     Unknown,
     Healthy,

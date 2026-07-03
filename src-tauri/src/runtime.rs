@@ -1,10 +1,8 @@
-use crate::events::AppEvent;
-use crate::events::ConfigEvent;
 use crate::state::AppState;
+use crate::storage::Store;
+use crate::types::AppEvent;
+use crate::types::ConfigEvent;
 use crate::types::ConnectivitySample;
-use crate::types::InterfaceKind;
-use crate::types::InterfaceStatus;
-use crate::types::NetworkInterfaceSnapshot;
 use crate::types::ProbeId;
 use crate::types::ProbeStatus;
 use crate::types::ThroughputSample;
@@ -43,16 +41,22 @@ impl RuntimeHandle {
     }
 }
 
-pub fn build_runtime(app_handle: AppHandle) -> RuntimeHandle {
-    let state = Arc::new(RwLock::new(AppState::bootstrap()));
+pub fn build_runtime(app_handle: AppHandle) -> Result<RuntimeHandle, crate::storage::StorageError> {
+    let store = Store::new(&app_handle)?;
+    store.initialize()?;
+
+    let mut initial_state = AppState::bootstrap();
+    hydrate_state_from_store(&store, &mut initial_state)?;
+
+    let state = Arc::new(RwLock::new(initial_state));
     let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
 
-    start_event_reducer(app_handle.clone(), state.clone(), receiver);
+    start_event_reducer(app_handle.clone(), state.clone(), store.clone(), receiver);
     seed_initial_snapshot(state.clone(), sender.clone());
     start_dummy_throughput_sampler(state.clone(), sender.clone());
     start_dummy_connectivity_sampler(state.clone(), sender.clone());
 
-    RuntimeHandle { sender, state }
+    Ok(RuntimeHandle { sender, state })
 }
 
 fn seed_initial_snapshot(state: Arc<RwLock<AppState>>, sender: mpsc::Sender<AppEvent>) {
@@ -71,6 +75,7 @@ fn seed_initial_snapshot(state: Arc<RwLock<AppState>>, sender: mpsc::Sender<AppE
 fn start_event_reducer(
     app_handle: AppHandle,
     state: Arc<RwLock<AppState>>,
+    store: Store,
     mut receiver: mpsc::Receiver<AppEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
@@ -79,34 +84,11 @@ fn start_event_reducer(
 
             match event {
                 AppEvent::Config(ConfigEvent::SelectedInterfaceChanged(interface_id)) => {
-                    state_guard.selected_interface = Some(interface_id.clone());
-                    state_guard.latest_interface_snapshot = state_guard
-                        .available_interfaces
-                        .iter()
-                        .find(|interface| interface.id == interface_id)
-                        .map(|interface| NetworkInterfaceSnapshot {
-                            id: interface.id.clone(),
-                            kind: interface.kind.clone(),
-                            status: InterfaceStatus::Active,
-                            display_name: interface.display_name.clone(),
-                            is_up: true,
-                            is_running: true,
-                            ip_addresses: Vec::new(),
-                            mtu: Some(1500),
-                            mac_address: None,
-                            throughput: None,
-                            wifi: (matches!(interface.kind, InterfaceKind::Wifi)).then_some(
-                                crate::types::WifiSnapshot {
-                                    ssid: Some("Signal Lab".to_string()),
-                                    tx_rate_mbps: Some(866.0),
-                                    security: Some("WPA3".to_string()),
-                                    standard: Some("802.11ax".to_string()),
-                                },
-                            ),
-                            probes: Vec::new(),
-                        });
+                    state_guard.select_interface(interface_id.clone());
+                    let _ = store.save_selected_interface(Some(&interface_id));
                 }
                 AppEvent::Throughput(sample) => {
+                    let _ = store.insert_throughput_sample(&sample);
                     state_guard.throughput_history.push(sample.clone());
                     trim_history(&mut state_guard.throughput_history);
 
@@ -123,6 +105,8 @@ fn start_event_reducer(
                     let _ = app_handle.emit(THROUGHPUT_SAMPLE_EVENT, &sample);
                 }
                 AppEvent::Connectivity(sample) => {
+                    let selected_interface = state_guard.selected_interface.as_deref();
+                    let _ = store.insert_connectivity_sample(selected_interface, &sample);
                     state_guard.connectivity_history.push(sample.clone());
                     trim_history(&mut state_guard.connectivity_history);
 
@@ -142,6 +126,28 @@ fn start_event_reducer(
             let _ = app_handle.emit(APP_STATE_UPDATED_EVENT, &snapshot);
         }
     });
+}
+
+fn hydrate_state_from_store(
+    store: &Store,
+    state: &mut AppState,
+) -> Result<(), crate::storage::StorageError> {
+    if let Some(selected_interface) = store.load_selected_interface()? {
+        state.select_interface(selected_interface);
+    }
+
+    let interface_filter = state.selected_interface.as_deref();
+    state.throughput_history =
+        store.load_recent_throughput_samples(interface_filter, HISTORY_LIMIT)?;
+    state.connectivity_history =
+        store.load_recent_connectivity_samples(interface_filter, HISTORY_LIMIT)?;
+
+    if let Some(snapshot) = state.latest_interface_snapshot.as_mut() {
+        snapshot.throughput = state.throughput_history.last().cloned();
+        snapshot.probes = state.connectivity_history.clone();
+    }
+
+    Ok(())
 }
 
 fn start_dummy_throughput_sampler(state: Arc<RwLock<AppState>>, sender: mpsc::Sender<AppEvent>) {
