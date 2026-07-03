@@ -1,49 +1,233 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { useEffect, useEffectEvent, useState } from "react";
 import "./App.css";
+import type {
+  AppState,
+  ConnectivitySample,
+  NetworkInterface,
+  ThroughputSample,
+} from "./types";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+const APP_STATE_UPDATED_EVENT = "app://state-updated";
+const THROUGHPUT_SAMPLE_EVENT = "app://throughput-sample";
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+function formatRate(bytesPerSecond: number) {
+  const mbps = (bytesPerSecond * 8) / 1_000_000;
+  return `${mbps.toFixed(1)} Mbps`;
+}
+
+function formatLatency(sample: ConnectivitySample | undefined) {
+  if (!sample || sample.latency_ms == null) {
+    return "No probe yet";
   }
 
+  return `${sample.latency_ms.toFixed(0)} ms`;
+}
+
+function lastItem<T>(items: T[]) {
+  return items.length > 0 ? items[items.length - 1] : null;
+}
+
+function App() {
+  const [appState, setAppState] = useState<AppState | null>(null);
+  const [lastSample, setLastSample] = useState<ThroughputSample | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleAppState = useEffectEvent((nextState: AppState) => {
+    setAppState(nextState);
+    setLastSample(lastItem(nextState.throughput_history));
+  });
+
+  useEffect(() => {
+    let mounted = true;
+    let unlistenState: UnlistenFn | null = null;
+    let unlistenThroughput: UnlistenFn | null = null;
+
+    async function bootstrap() {
+      try {
+        const initialState = await invoke<AppState>("get_initial_state");
+        if (!mounted) {
+          return;
+        }
+
+        handleAppState(initialState);
+        setLoading(false);
+
+        unlistenState = await listen<AppState>(APP_STATE_UPDATED_EVENT, (event) => {
+          handleAppState(event.payload);
+        });
+
+        unlistenThroughput = await listen<ThroughputSample>(
+          THROUGHPUT_SAMPLE_EVENT,
+          (event) => {
+            setLastSample(event.payload);
+          },
+        );
+      } catch (cause) {
+        if (!mounted) {
+          return;
+        }
+
+        setError(cause instanceof Error ? cause.message : "Failed to load Signal runtime");
+        setLoading(false);
+      }
+    }
+
+    bootstrap();
+
+    return () => {
+      mounted = false;
+      void unlistenState?.();
+      void unlistenThroughput?.();
+    };
+  }, [handleAppState]);
+
+  async function selectInterface(networkInterface: NetworkInterface) {
+    setError(null);
+
+    try {
+      await invoke("set_selected_interface", { interfaceId: networkInterface.id });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to change interface");
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="shell">
+        <section className="panel hero">
+          <p className="eyebrow">Signal</p>
+          <h1>Bootstrapping runtime</h1>
+          <p className="muted">Waiting for the reducer, collectors and event stream.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (error || !appState) {
+    return (
+      <main className="shell">
+        <section className="panel hero">
+          <p className="eyebrow">Signal</p>
+          <h1>Runtime unavailable</h1>
+          <p className="muted">{error ?? "No application state returned from Rust."}</p>
+        </section>
+      </main>
+    );
+  }
+
+  const activeSample = appState.latest_interface_snapshot?.throughput ?? lastSample;
+  const latestProbe = lastItem(appState.connectivity_history) ?? undefined;
+
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <main className="shell">
+      <section className="panel hero">
+        <div>
+          <p className="eyebrow">Signal</p>
+          <h1>Single-writer network runtime</h1>
+          <p className="muted">
+            React is rendering AppState snapshots and live reducer events from the Tauri runtime.
+          </p>
+        </div>
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
+        <div className="pulse-card">
+          <span>Reducer stream</span>
+          <strong>{appState.throughput_history.length} samples buffered</strong>
+        </div>
+      </section>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+      <section className="grid">
+        <article className="panel">
+          <div className="panel-header">
+            <h2>Interfaces</h2>
+            <span>{appState.available_interfaces.length} detected</span>
+          </div>
+
+          <div className="interface-list">
+            {appState.available_interfaces.map((networkInterface) => {
+              const selected = appState.selected_interface === networkInterface.id;
+
+              return (
+                <button
+                  key={networkInterface.id}
+                  className={`interface-card${selected ? " selected" : ""}`}
+                  onClick={() => selectInterface(networkInterface)}
+                  type="button"
+                >
+                  <span>{networkInterface.display_name}</span>
+                  <strong>{networkInterface.id}</strong>
+                </button>
+              );
+            })}
+          </div>
+        </article>
+
+        <article className="panel">
+          <div className="panel-header">
+            <h2>Live throughput</h2>
+            <span>{activeSample ? "streaming" : "idle"}</span>
+          </div>
+
+          <div className="metric-grid">
+            <div className="metric">
+              <span>Download</span>
+              <strong>
+                {activeSample ? formatRate(activeSample.rx_bytes_per_sec) : "Waiting"}
+              </strong>
+            </div>
+            <div className="metric">
+              <span>Upload</span>
+              <strong>
+                {activeSample ? formatRate(activeSample.tx_bytes_per_sec) : "Waiting"}
+              </strong>
+            </div>
+            <div className="metric">
+              <span>Packets</span>
+              <strong>
+                {activeSample
+                  ? `${activeSample.rx_packets_per_sec.toFixed(0)} rx / ${activeSample.tx_packets_per_sec.toFixed(0)} tx`
+                  : "Waiting"}
+              </strong>
+            </div>
+            <div className="metric">
+              <span>Timestamp</span>
+              <strong>
+                {activeSample
+                  ? new Date(activeSample.timestamp_ms).toLocaleTimeString()
+                  : "Waiting"}
+              </strong>
+            </div>
+          </div>
+        </article>
+
+        <article className="panel">
+          <div className="panel-header">
+            <h2>Connectivity</h2>
+            <span>{latestProbe?.status ?? "Unknown"}</span>
+          </div>
+
+          <div className="metric-grid">
+            <div className="metric">
+              <span>Latest probe</span>
+              <strong>{latestProbe?.id ?? "No data"}</strong>
+            </div>
+            <div className="metric">
+              <span>Latency</span>
+              <strong>{formatLatency(latestProbe)}</strong>
+            </div>
+            <div className="metric">
+              <span>Status</span>
+              <strong>{latestProbe?.status ?? "Unknown"}</strong>
+            </div>
+            <div className="metric">
+              <span>Selected</span>
+              <strong>{appState.selected_interface ?? "None"}</strong>
+            </div>
+          </div>
+        </article>
+      </section>
     </main>
   );
 }

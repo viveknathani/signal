@@ -1,16 +1,39 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod events;
+mod runtime;
+mod state;
+pub mod types;
+
+use runtime::build_runtime;
+use runtime::RuntimeHandle;
+use state::AppState;
+use tauri::Manager;
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+async fn get_initial_state(runtime: tauri::State<'_, RuntimeHandle>) -> Result<AppState, String> {
+    Ok(runtime.snapshot().await)
+}
+
+#[tauri::command]
+async fn set_selected_interface(
+    interface_id: String,
+    runtime: tauri::State<'_, RuntimeHandle>,
+) -> Result<(), String> {
+    runtime.set_selected_interface(interface_id).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .setup(|app| {
+            let runtime = build_runtime(app.handle().clone());
+            app.manage(runtime);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_initial_state,
+            set_selected_interface
+        ])
         .run(tauri::generate_context!())
-        .expect("error while rbutunning tauri application");
+        .expect("error while running tauri application");
 }
-
-pub mod types;
