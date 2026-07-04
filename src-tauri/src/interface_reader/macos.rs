@@ -12,7 +12,11 @@ use crate::types::IpScope;
 use crate::types::NetworkInterface;
 use crate::types::NetworkInterfaceSnapshot;
 use crate::types::ProbeStatus;
+use crate::types::WifiSnapshot;
 use core::ffi::c_void;
+use core_foundation::base::TCFType;
+use core_foundation::string::CFString;
+use core_foundation::string::CFStringRef as WrappedCFStringRef;
 use core_foundation_sys::array::CFArrayGetCount;
 use core_foundation_sys::array::CFArrayGetValueAtIndex;
 use core_foundation_sys::array::CFArrayRef;
@@ -20,6 +24,8 @@ use core_foundation_sys::base::Boolean;
 use core_foundation_sys::base::CFIndex;
 use core_foundation_sys::base::CFRelease;
 use core_foundation_sys::base::CFRetain;
+use core_foundation_sys::dictionary::CFDictionaryGetValue;
+use core_foundation_sys::dictionary::CFDictionaryRef;
 use core_foundation_sys::string::kCFStringEncodingUTF8;
 use core_foundation_sys::string::CFStringGetCString;
 use core_foundation_sys::string::CFStringGetCStringPtr;
@@ -44,6 +50,10 @@ use libc::IPPROTO_IP;
 use libc::IPPROTO_IPV6;
 use libc::SOCK_DGRAM;
 use libc::{self};
+use objc2_core_wlan::CWPHYMode;
+use objc2_core_wlan::CWSecurity;
+use objc2_core_wlan::CWWiFiClient;
+use objc2_foundation::NSString;
 use socket2::Domain;
 use socket2::Protocol;
 use socket2::SockAddr;
@@ -63,6 +73,8 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
+use system_configuration_sys::dynamic_store::SCDynamicStoreCopyValue;
+use system_configuration_sys::dynamic_store::SCDynamicStoreCreate;
 use system_configuration_sys::network_configuration::kSCNetworkInterfaceTypeEthernet;
 use system_configuration_sys::network_configuration::kSCNetworkInterfaceTypeIEEE80211;
 use system_configuration_sys::network_configuration::SCNetworkInterfaceCopyAll;
@@ -71,6 +83,8 @@ use system_configuration_sys::network_configuration::SCNetworkInterfaceGetHardwa
 use system_configuration_sys::network_configuration::SCNetworkInterfaceGetInterfaceType;
 use system_configuration_sys::network_configuration::SCNetworkInterfaceGetLocalizedDisplayName;
 use system_configuration_sys::network_configuration::SCNetworkInterfaceRef;
+use system_configuration_sys::schema_definitions::kSCDynamicStorePropNetPrimaryInterface;
+use system_configuration_sys::schema_definitions::kSCPropNetIPv4Router;
 
 const IP_BOUND_IF: libc::c_int = 25;
 const IPV6_BOUND_IF: libc::c_int = 125;
@@ -117,7 +131,7 @@ impl InterfaceReader for MacOsInterfaceReader {
 
         Ok(NetworkInterfaceSnapshot {
             id: metadata.id,
-            kind: metadata.kind,
+            kind: metadata.kind.clone(),
             status: live_data.status,
             display_name: metadata.display_name,
             is_up: live_data.is_up,
@@ -126,7 +140,7 @@ impl InterfaceReader for MacOsInterfaceReader {
             mtu: live_data.mtu,
             mac_address: metadata.mac_address,
             throughput: None,
-            wifi: None,
+            wifi: read_wifi_snapshot(&interface_id, &metadata.kind),
             probes: Vec::new(),
         })
     }
@@ -143,6 +157,10 @@ impl InterfaceReader for MacOsInterfaceReader {
         interface_id: &str,
         request: &ConnectivityProbeRequest,
     ) -> InterfaceReaderResult<ConnectivitySample> {
+        if matches!(request.id, crate::types::ProbeId::Gateway) {
+            return probe_gateway(interface_id, request);
+        }
+
         let timestamp_ms = now_ms();
         let interface_index = interface_index(interface_id)?;
         let resolved = (request.host.as_str(), request.port).to_socket_addrs()?;
@@ -158,6 +176,7 @@ impl InterfaceReader for MacOsInterfaceReader {
                         status: ProbeStatus::Healthy,
                         latency_ms: Some(start.elapsed().as_secs_f64() * 1_000.0),
                         error: None,
+                        detail: Some(format!("{}:{}", request.host, request.port)),
                     });
                 }
                 Err(err) => {
@@ -172,6 +191,7 @@ impl InterfaceReader for MacOsInterfaceReader {
             status: ProbeStatus::Failed,
             latency_ms: None,
             error: last_error.or_else(|| Some("failed to resolve probe target".to_string())),
+            detail: Some(format!("{}:{}", request.host, request.port)),
         })
     }
 }
@@ -190,6 +210,180 @@ struct LiveInterfaceData {
     is_running: bool,
     ip_addresses: Vec<IpAddress>,
     mtu: Option<u32>,
+}
+
+fn read_wifi_snapshot(interface_id: &str, kind: &InterfaceKind) -> Option<WifiSnapshot> {
+    if !matches!(kind, InterfaceKind::Wifi) {
+        return None;
+    }
+
+    let interface_name = NSString::from_str(interface_id);
+    let interface =
+        unsafe { CWWiFiClient::sharedWiFiClient().interfaceWithName(Some(&interface_name)) }?;
+    let snapshot = WifiSnapshot {
+        ssid: unsafe { interface.ssid().map(|ssid| ssid.to_string()) },
+        tx_rate_mbps: unsafe {
+            let tx_rate = interface.transmitRate();
+            (tx_rate > 0.0).then_some(tx_rate)
+        },
+        security: unsafe { map_cw_security(interface.security()) },
+        standard: unsafe { map_cw_phy_mode(interface.activePHYMode()) },
+    };
+
+    (snapshot.ssid.is_some()
+        || snapshot.tx_rate_mbps.is_some()
+        || snapshot.security.is_some()
+        || snapshot.standard.is_some())
+    .then_some(snapshot)
+}
+
+fn map_cw_phy_mode(phy_mode: CWPHYMode) -> Option<String> {
+    let standard = if phy_mode == CWPHYMode::Mode11a {
+        "802.11a"
+    } else if phy_mode == CWPHYMode::Mode11b {
+        "802.11b"
+    } else if phy_mode == CWPHYMode::Mode11g {
+        "802.11g"
+    } else if phy_mode == CWPHYMode::Mode11n {
+        "802.11n"
+    } else if phy_mode == CWPHYMode::Mode11ac {
+        "802.11ac"
+    } else if phy_mode == CWPHYMode::Mode11ax {
+        "802.11ax"
+    } else {
+        return None;
+    };
+
+    Some(standard.to_string())
+}
+
+fn map_cw_security(security: CWSecurity) -> Option<String> {
+    let label = if security == CWSecurity::None {
+        "Open"
+    } else if security == CWSecurity::WEP {
+        "WEP"
+    } else if security == CWSecurity::WPAPersonal {
+        "WPA Personal"
+    } else if security == CWSecurity::WPAPersonalMixed {
+        "WPA Personal Mixed"
+    } else if security == CWSecurity::WPA2Personal {
+        "WPA2 Personal"
+    } else if security == CWSecurity::Personal {
+        "Personal"
+    } else if security == CWSecurity::DynamicWEP {
+        "Dynamic WEP"
+    } else if security == CWSecurity::WPAEnterprise {
+        "WPA Enterprise"
+    } else if security == CWSecurity::WPAEnterpriseMixed {
+        "WPA Enterprise Mixed"
+    } else if security == CWSecurity::WPA2Enterprise {
+        "WPA2 Enterprise"
+    } else if security == CWSecurity::Enterprise {
+        "Enterprise"
+    } else if security == CWSecurity::WPA3Personal {
+        "WPA3 Personal"
+    } else if security == CWSecurity::WPA3Enterprise {
+        "WPA3 Enterprise"
+    } else if security == CWSecurity::WPA3Transition {
+        "WPA3 Transition"
+    } else if security == CWSecurity::OWE {
+        "OWE"
+    } else if security == CWSecurity::OWETransition {
+        "OWE Transition"
+    } else {
+        return None;
+    };
+
+    Some(label.to_string())
+}
+
+fn probe_gateway(
+    selected_interface_id: &str,
+    request: &ConnectivityProbeRequest,
+) -> InterfaceReaderResult<ConnectivitySample> {
+    let timestamp_ms = now_ms();
+    let default_route = read_default_route()?;
+    let is_selected_route = default_route
+        .as_ref()
+        .is_some_and(|route| route.primary_interface == selected_interface_id);
+    let gateway = default_route
+        .as_ref()
+        .and_then(|route| route.router.clone());
+
+    Ok(ConnectivitySample {
+        id: request.id.clone(),
+        timestamp_ms,
+        status: if is_selected_route && gateway.is_some() {
+            ProbeStatus::Healthy
+        } else {
+            ProbeStatus::Failed
+        },
+        latency_ms: None,
+        detail: gateway.clone(),
+        error: if gateway.is_none() {
+            Some("no default gateway available".to_string())
+        } else if !is_selected_route {
+            Some("selected interface is not carrying the default route".to_string())
+        } else {
+            None
+        },
+    })
+}
+
+fn read_default_route() -> InterfaceReaderResult<Option<DefaultRoute>> {
+    unsafe {
+        let store_name = CFString::new("signal.interface_reader");
+        let store = SCDynamicStoreCreate(
+            ptr::null(),
+            store_name.as_concrete_TypeRef(),
+            None,
+            ptr::null_mut(),
+        );
+        if store.is_null() {
+            return Err(InterfaceReaderError::SystemCall(
+                "SCDynamicStoreCreate returned null".to_string(),
+            ));
+        }
+
+        let key = CFString::new("State:/Network/Global/IPv4");
+        let value = SCDynamicStoreCopyValue(store, key.as_concrete_TypeRef());
+        CFRelease(store.cast::<c_void>());
+        if value.is_null() {
+            return Ok(None);
+        }
+
+        let dictionary = value as CFDictionaryRef;
+        let primary_interface =
+            cf_dictionary_get_string(dictionary, kSCDynamicStorePropNetPrimaryInterface);
+        let router = cf_dictionary_get_string(dictionary, kSCPropNetIPv4Router);
+        CFRelease(value.cast::<c_void>());
+
+        Ok(primary_interface.map(|primary_interface| DefaultRoute {
+            primary_interface,
+            router,
+        }))
+    }
+}
+
+unsafe fn cf_dictionary_get_string(
+    dictionary: CFDictionaryRef,
+    key: WrappedCFStringRef,
+) -> Option<String> {
+    if dictionary.is_null() || key.is_null() {
+        return None;
+    }
+
+    let value = CFDictionaryGetValue(dictionary, key.cast::<c_void>());
+    if value.is_null() {
+        return None;
+    }
+
+    cf_string_to_owned_string(value as CFStringRef)
+}
+
+struct DefaultRoute {
+    primary_interface: String,
+    router: Option<String>,
 }
 
 fn read_interface_counters(interface_id: &str) -> InterfaceReaderResult<InterfaceCounters> {
@@ -660,6 +854,22 @@ mod tests {
             map_interface_kind(ethernet_type, "Thunderbolt Bridge"),
             Some(InterfaceKind::ThunderBolt)
         ));
+    }
+
+    #[test]
+    fn maps_corewlan_security_to_label() {
+        assert_eq!(
+            map_cw_security(CWSecurity::WPA2Personal).as_deref(),
+            Some("WPA2 Personal")
+        );
+    }
+
+    #[test]
+    fn maps_corewlan_phy_mode_to_standard() {
+        assert_eq!(
+            map_cw_phy_mode(CWPHYMode::Mode11ax).as_deref(),
+            Some("802.11ax")
+        );
     }
 
     #[cfg(target_os = "macos")]

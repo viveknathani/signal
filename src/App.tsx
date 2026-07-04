@@ -6,11 +6,13 @@ import type {
   AppState,
   ConnectivitySample,
   NetworkInterface,
+  NetworkInterfaceSnapshot,
   ThroughputSample,
 } from "./types";
 
 const APP_STATE_UPDATED_EVENT = "app://state-updated";
 const THROUGHPUT_SAMPLE_EVENT = "app://throughput-sample";
+const PROBE_ORDER = ["Gateway", "Internet", "Dns", "Http"] as const;
 
 function formatRate(bytesPerSecond: number) {
   const kilobytesPerSecond = bytesPerSecond / 1_000;
@@ -24,10 +26,51 @@ function formatRate(bytesPerSecond: number) {
 
 function formatLatency(sample: ConnectivitySample | undefined) {
   if (!sample || sample.latency_ms == null) {
-    return "No probe yet";
+    if (!sample) {
+      return "No probe yet";
+    }
+
+    if (sample.id === "Gateway") {
+      return "Route check";
+    }
+
+    return "No latency";
   }
 
   return `${sample.latency_ms.toFixed(0)} ms`;
+}
+
+function formatProbeLabel(probeId: ConnectivitySample["id"]) {
+  switch (probeId) {
+    case "Gateway":
+      return "Gateway";
+    case "Internet":
+      return "Internet";
+    case "Dns":
+      return "DNS";
+    case "Http":
+      return "HTTP";
+  }
+}
+
+function formatWifiValue(value: string | null | undefined) {
+  return value && value.trim().length > 0 ? value : "Unavailable";
+}
+
+function latestProbeById(
+  snapshot: NetworkInterfaceSnapshot | null,
+  history: ConnectivitySample[],
+  probeId: ConnectivitySample["id"],
+) {
+  const snapshotProbe = [...(snapshot?.probes ?? [])]
+    .reverse()
+    .find((sample) => sample.id === probeId);
+
+  if (snapshotProbe) {
+    return snapshotProbe;
+  }
+
+  return [...history].reverse().find((sample) => sample.id === probeId);
 }
 
 function lastItem<T>(items: T[]) {
@@ -124,7 +167,10 @@ function App() {
   }
 
   const activeSample = appState.latest_interface_snapshot?.throughput ?? lastSample;
-  const latestProbe = lastItem(appState.connectivity_history) ?? undefined;
+  const latestProbes = PROBE_ORDER.map((probeId) =>
+    latestProbeById(appState.latest_interface_snapshot, appState.connectivity_history, probeId),
+  );
+  const wifi = appState.latest_interface_snapshot?.wifi;
 
   return (
     <main className="shell">
@@ -210,28 +256,61 @@ function App() {
         <article className="panel">
           <div className="panel-header">
             <h2>Connectivity</h2>
-            <span>{latestProbe?.status ?? "Unknown"}</span>
+            <span>{latestProbes.filter(Boolean).length} probes tracked</span>
           </div>
 
-          <div className="metric-grid">
-            <div className="metric">
-              <span>Latest probe</span>
-              <strong>{latestProbe?.id ?? "No data"}</strong>
-            </div>
-            <div className="metric">
-              <span>Latency</span>
-              <strong>{formatLatency(latestProbe)}</strong>
-            </div>
-            <div className="metric">
-              <span>Status</span>
-              <strong>{latestProbe?.status ?? "Unknown"}</strong>
-            </div>
-            <div className="metric">
-              <span>Selected</span>
-              <strong>{appState.selected_interface ?? "None"}</strong>
-            </div>
+          <div className="probe-grid">
+            {PROBE_ORDER.map((probeId, index) => {
+              const sample = latestProbes[index];
+
+              return (
+                <div className="metric" key={probeId}>
+                  <span>{formatProbeLabel(probeId)}</span>
+                  <strong>{sample?.status ?? "Unknown"}</strong>
+                  <span>{formatLatency(sample)}</span>
+                  <span>
+                    {sample?.detail ??
+                      sample?.error ??
+                      appState.selected_interface ??
+                      "No interface selected"}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </article>
+
+        {wifi ? (
+          <article className="panel">
+            <div className="panel-header">
+              <h2>Wi-Fi</h2>
+              <span>{appState.latest_interface_snapshot?.display_name ?? "Wireless"}</span>
+            </div>
+
+            <div className="metric-grid">
+              <div className="metric">
+                <span>SSID</span>
+                <strong>{formatWifiValue(wifi.ssid)}</strong>
+              </div>
+              <div className="metric">
+                <span>TX rate</span>
+                <strong>
+                  {wifi.tx_rate_mbps != null
+                    ? `${wifi.tx_rate_mbps.toFixed(0)} Mbps`
+                    : "Unavailable"}
+                </strong>
+              </div>
+              <div className="metric">
+                <span>Security</span>
+                <strong>{formatWifiValue(wifi.security)}</strong>
+              </div>
+              <div className="metric">
+                <span>Standard</span>
+                <strong>{formatWifiValue(wifi.standard)}</strong>
+              </div>
+            </div>
+          </article>
+        ) : null}
       </section>
     </main>
   );

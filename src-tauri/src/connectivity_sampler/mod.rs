@@ -17,7 +17,7 @@ pub fn start_connectivity_sampler(
     sender: mpsc::Sender<AppEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
-        let request = ConnectivityProbeRequest::internet();
+        let requests = ConnectivityProbeRequest::all();
 
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -31,13 +31,15 @@ pub fn start_connectivity_sampler(
                 continue;
             };
 
-            let sample = sample_from_probe_result(
-                interface_reader.probe_connectivity(&interface_id, &request),
-                &request,
-            );
+            for request in &requests {
+                let sample = sample_from_probe_result(
+                    interface_reader.probe_connectivity(&interface_id, request),
+                    request,
+                );
 
-            if sender.send(AppEvent::Connectivity(sample)).await.is_err() {
-                break;
+                if sender.send(AppEvent::Connectivity(sample)).await.is_err() {
+                    return;
+                }
             }
         }
     });
@@ -55,6 +57,7 @@ fn sample_from_probe_result(
             status: ProbeStatus::Failed,
             latency_ms: None,
             error: Some(err.to_string()),
+            detail: None,
         },
     }
 }
@@ -69,11 +72,11 @@ fn timestamp_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::sample_from_probe_result;
-    use crate::interface_reader::ConnectivityProbeRequest;
+    use super::ConnectivityProbeRequest;
+    use super::ProbeStatus;
     use crate::interface_reader::InterfaceReaderError;
     use crate::types::ConnectivitySample;
     use crate::types::ProbeId;
-    use crate::types::ProbeStatus;
 
     #[test]
     fn successful_probe_result_is_forwarded_unchanged() {
@@ -84,6 +87,7 @@ mod tests {
             status: ProbeStatus::Healthy,
             latency_ms: Some(14.0),
             error: None,
+            detail: Some("1.1.1.1:443".to_string()),
         };
 
         let forwarded = sample_from_probe_result(Ok(sample.clone()), &request);
@@ -93,6 +97,7 @@ mod tests {
         assert!(matches!(forwarded.status, ProbeStatus::Healthy));
         assert_eq!(forwarded.latency_ms, Some(14.0));
         assert_eq!(forwarded.error, None);
+        assert_eq!(forwarded.detail, Some("1.1.1.1:443".to_string()));
     }
 
     #[test]
@@ -108,6 +113,18 @@ mod tests {
         assert!(matches!(sample.status, ProbeStatus::Failed));
         assert_eq!(sample.latency_ms, None);
         assert_eq!(sample.error, Some("system call failed: boom".to_string()));
+        assert_eq!(sample.detail, None);
         assert!(sample.timestamp_ms > 0);
+    }
+
+    #[test]
+    fn all_probe_requests_cover_every_probe_kind() {
+        let requests = ConnectivityProbeRequest::all();
+
+        assert_eq!(requests.len(), 4);
+        assert!(matches!(requests[0].id, ProbeId::Gateway));
+        assert!(matches!(requests[1].id, ProbeId::Internet));
+        assert!(matches!(requests[2].id, ProbeId::Dns));
+        assert!(matches!(requests[3].id, ProbeId::Http));
     }
 }

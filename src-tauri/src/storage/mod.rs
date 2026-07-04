@@ -113,6 +113,15 @@ impl Store {
         self.load_samples(SAMPLE_KIND_CONNECTIVITY, interface_id, limit)
     }
 
+    pub fn delete_samples_older_than(&self, cutoff_timestamp_ms: i64) -> StorageResult<usize> {
+        let connection = self.open()?;
+        let deleted_rows = connection.execute(
+            "DELETE FROM signal_samples WHERE timestamp_ms < ?1",
+            params![cutoff_timestamp_ms],
+        )?;
+        Ok(deleted_rows)
+    }
+
     fn open(&self) -> StorageResult<Connection> {
         Ok(Connection::open(&self.db_path)?)
     }
@@ -471,6 +480,7 @@ mod tests {
             status: ProbeStatus::Healthy,
             latency_ms: Some(12.0),
             error: None,
+            detail: Some("1.1.1.1:443".to_string()),
         };
         let dns_sample = ConnectivitySample {
             id: ProbeId::Dns,
@@ -478,6 +488,7 @@ mod tests {
             status: ProbeStatus::Failed,
             latency_ms: None,
             error: Some("timed out".to_string()),
+            detail: Some("1.1.1.1:53".to_string()),
         };
 
         test_store
@@ -505,5 +516,68 @@ mod tests {
         assert_eq!(en0_only.len(), 1);
         assert!(matches!(en0_only[0].id, ProbeId::Internet));
         assert_eq!(en0_only[0].latency_ms, Some(12.0));
+    }
+
+    #[test]
+    fn delete_samples_older_than_removes_only_expired_rows() {
+        let test_store = TestStore::new();
+        test_store.store.initialize().unwrap();
+
+        let throughput_sample = ThroughputSample {
+            interface_id: "en0".to_string(),
+            timestamp_ms: 1_000,
+            rx_bytes_per_sec: 100.0,
+            tx_bytes_per_sec: 10.0,
+            rx_packets_per_sec: 5.0,
+            tx_packets_per_sec: 2.0,
+            rx_errors_per_sec: 0.0,
+            tx_errors_per_sec: 0.0,
+        };
+        let connectivity_sample = ConnectivitySample {
+            id: ProbeId::Internet,
+            timestamp_ms: 2_000,
+            status: ProbeStatus::Healthy,
+            latency_ms: Some(12.0),
+            error: None,
+            detail: Some("1.1.1.1:443".to_string()),
+        };
+        let recent_sample = ThroughputSample {
+            interface_id: "en0".to_string(),
+            timestamp_ms: 3_000,
+            rx_bytes_per_sec: 300.0,
+            tx_bytes_per_sec: 30.0,
+            rx_packets_per_sec: 15.0,
+            tx_packets_per_sec: 6.0,
+            rx_errors_per_sec: 0.0,
+            tx_errors_per_sec: 0.0,
+        };
+
+        test_store
+            .store
+            .insert_throughput_sample(&throughput_sample)
+            .unwrap();
+        test_store
+            .store
+            .insert_connectivity_sample(Some("en0"), &connectivity_sample)
+            .unwrap();
+        test_store
+            .store
+            .insert_throughput_sample(&recent_sample)
+            .unwrap();
+
+        let deleted_rows = test_store.store.delete_samples_older_than(2_500).unwrap();
+        let throughput_samples = test_store
+            .store
+            .load_recent_throughput_samples(None, 10)
+            .unwrap();
+        let connectivity_samples = test_store
+            .store
+            .load_recent_connectivity_samples(None, 10)
+            .unwrap();
+
+        assert_eq!(deleted_rows, 2);
+        assert_eq!(throughput_samples.len(), 1);
+        assert_eq!(throughput_samples[0].timestamp_ms, 3_000);
+        assert!(connectivity_samples.is_empty());
     }
 }

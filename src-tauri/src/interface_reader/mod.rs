@@ -17,13 +17,44 @@ pub struct ConnectivityProbeRequest {
 }
 
 impl ConnectivityProbeRequest {
+    pub fn gateway() -> Self {
+        Self {
+            id: ProbeId::Gateway,
+            host: String::new(),
+            port: 0,
+            timeout_ms: 500,
+        }
+    }
+
     pub fn internet() -> Self {
         Self {
             id: ProbeId::Internet,
             host: "1.1.1.1".to_string(),
+            port: 443,
+            timeout_ms: 1_500,
+        }
+    }
+
+    pub fn dns() -> Self {
+        Self {
+            id: ProbeId::Dns,
+            host: "1.1.1.1".to_string(),
             port: 53,
             timeout_ms: 1_500,
         }
+    }
+
+    pub fn http() -> Self {
+        Self {
+            id: ProbeId::Http,
+            host: "captive.apple.com".to_string(),
+            port: 80,
+            timeout_ms: 2_000,
+        }
+    }
+
+    pub fn all() -> Vec<Self> {
+        vec![Self::gateway(), Self::internet(), Self::dns(), Self::http()]
     }
 }
 
@@ -138,6 +169,7 @@ impl InterfaceReader for UnsupportedInterfaceReader {
             status: crate::types::ProbeStatus::Unknown,
             latency_ms: None,
             error: Some("interface reader is only implemented on macOS".to_string()),
+            detail: None,
         })
     }
 }

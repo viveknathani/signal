@@ -101,6 +101,7 @@ pub struct ConnectivitySample {
     pub status: ProbeStatus,
     pub latency_ms: Option<f64>,
     pub error: Option<String>,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

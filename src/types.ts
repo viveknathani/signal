@@ -21,6 +21,7 @@ export interface ConnectivitySample {
   status: "Unknown" | "Healthy" | "Failed";
   latency_ms: number | null;
   error: string | null;
+  detail: string | null;
 }
 
 export interface NetworkInterfaceSnapshot {

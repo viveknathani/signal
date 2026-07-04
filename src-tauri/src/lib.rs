@@ -29,7 +29,11 @@ use tokio::sync::mpsc;
 use tokio::sync::RwLock;
 
 const CHANNEL_CAPACITY: usize = 256;
-const HISTORY_LIMIT: usize = 120;
+const IN_MEMORY_HISTORY_WINDOW_MS: i64 = 10 * 60 * 1_000;
+const THROUGHPUT_SAMPLE_INTERVAL_MS: i64 = 1_000;
+const CONNECTIVITY_SAMPLE_INTERVAL_MS: i64 = 5_000;
+const SAMPLE_RETENTION_WINDOW_MS: i64 = 2 * 24 * 60 * 60 * 1_000;
+const SAMPLE_RETENTION_CLEANUP_INTERVAL_SECS: u64 = 60 * 60;
 pub const APP_STATE_UPDATED_EVENT: &str = "app://state-updated";
 pub const THROUGHPUT_SAMPLE_EVENT: &str = "app://throughput-sample";
 
@@ -171,6 +175,7 @@ pub fn build_runtime(app_handle: AppHandle) -> Result<RuntimeHandle, RuntimeErro
         interface_reader.clone(),
         receiver,
     );
+    start_sample_retention_task(store.clone());
     seed_initial_snapshot(state.clone(), sender.clone());
     start_throughput_sampler(interface_reader.clone(), state.clone(), sender.clone());
     start_interface_sampler(interface_reader.clone(), state.clone(), sender.clone());
@@ -188,6 +193,19 @@ fn seed_initial_snapshot(state: Arc<RwLock<AppState>>, sender: mpsc::Sender<AppE
 
         if let Some(snapshot) = snapshot {
             let _ = sender.send(AppEvent::InterfaceSnapshot(snapshot)).await;
+        }
+    });
+}
+
+fn start_sample_retention_task(store: Store) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let cutoff_timestamp_ms = now_ms() - SAMPLE_RETENTION_WINDOW_MS;
+            if let Err(err) = store.delete_samples_older_than(cutoff_timestamp_ms) {
+                eprintln!("signal sample retention cleanup failed: {err}");
+            }
+
+            tokio::time::sleep(Duration::from_secs(SAMPLE_RETENTION_CLEANUP_INTERVAL_SECS)).await;
         }
     });
 }
@@ -218,7 +236,7 @@ fn start_event_reducer(
                 AppEvent::Throughput(sample) => {
                     let _ = store.insert_throughput_sample(&sample);
                     state_guard.throughput_history.push(sample.clone());
-                    trim_history(&mut state_guard.throughput_history);
+                    trim_throughput_history(&mut state_guard.throughput_history);
 
                     if state_guard
                         .selected_interface
@@ -236,11 +254,11 @@ fn start_event_reducer(
                     let selected_interface = state_guard.selected_interface.as_deref();
                     let _ = store.insert_connectivity_sample(selected_interface, &sample);
                     state_guard.connectivity_history.push(sample.clone());
-                    trim_history(&mut state_guard.connectivity_history);
+                    trim_connectivity_history(&mut state_guard.connectivity_history);
 
                     if let Some(snapshot) = state_guard.latest_interface_snapshot.as_mut() {
                         snapshot.probes.push(sample);
-                        trim_history(&mut snapshot.probes);
+                        trim_connectivity_history(&mut snapshot.probes);
                     }
                 }
                 AppEvent::InterfaceSnapshot(snapshot) => {
@@ -267,14 +285,15 @@ fn hydrate_state_from_store(
 
     let interface_filter = state.selected_interface.as_deref();
     state.throughput_history =
-        store.load_recent_throughput_samples(interface_filter, HISTORY_LIMIT)?;
+        store.load_recent_throughput_samples(interface_filter, throughput_history_limit())?;
     state.connectivity_history =
-        store.load_recent_connectivity_samples(interface_filter, HISTORY_LIMIT)?;
+        store.load_recent_connectivity_samples(interface_filter, connectivity_history_limit())?;
 
     if let Some(selected_interface) = state.selected_interface.clone() {
         let mut snapshot = interface_reader.read_interface(&selected_interface)?;
         snapshot.throughput = state.throughput_history.last().cloned();
         snapshot.probes = state.connectivity_history.clone();
+        trim_connectivity_history(&mut snapshot.probes);
         state.latest_interface_snapshot = Some(snapshot);
     }
 
@@ -314,10 +333,37 @@ fn start_interface_sampler(
     });
 }
 
-fn trim_history<T>(items: &mut Vec<T>) {
-    if items.len() > HISTORY_LIMIT {
-        let overflow = items.len() - HISTORY_LIMIT;
-        items.drain(0..overflow);
+fn throughput_history_limit() -> usize {
+    (IN_MEMORY_HISTORY_WINDOW_MS / THROUGHPUT_SAMPLE_INTERVAL_MS) as usize
+}
+
+fn connectivity_history_limit() -> usize {
+    (IN_MEMORY_HISTORY_WINDOW_MS / CONNECTIVITY_SAMPLE_INTERVAL_MS) as usize
+}
+
+fn trim_throughput_history(items: &mut Vec<ThroughputSample>) {
+    trim_history_by_time(items, |sample| sample.timestamp_ms);
+}
+
+fn trim_connectivity_history(items: &mut Vec<ConnectivitySample>) {
+    trim_history_by_time(items, |sample| sample.timestamp_ms);
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn trim_history_by_time<T>(items: &mut Vec<T>, timestamp_ms: impl Fn(&T) -> i64) {
+    let Some(latest_timestamp_ms) = items.last().map(&timestamp_ms) else {
+        return;
+    };
+    let cutoff_ms = latest_timestamp_ms - IN_MEMORY_HISTORY_WINDOW_MS;
+    let retain_from = items.partition_point(|item| timestamp_ms(item) < cutoff_ms);
+    if retain_from > 0 {
+        items.drain(0..retain_from);
     }
 }
 
