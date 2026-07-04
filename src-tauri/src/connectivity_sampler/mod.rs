@@ -1,0 +1,113 @@
+use crate::interface_reader::ConnectivityProbeRequest;
+use crate::interface_reader::InterfaceReader;
+use crate::types::AppEvent;
+use crate::types::ConnectivitySample;
+use crate::types::ProbeStatus;
+use crate::AppState;
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
+use tokio::sync::mpsc;
+use tokio::sync::RwLock;
+
+pub fn start_connectivity_sampler(
+    interface_reader: Arc<dyn InterfaceReader>,
+    state: Arc<RwLock<AppState>>,
+    sender: mpsc::Sender<AppEvent>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let request = ConnectivityProbeRequest::internet();
+
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+
+            let selected_interface = {
+                let state = state.read().await;
+                state.selected_interface.clone()
+            };
+
+            let Some(interface_id) = selected_interface else {
+                continue;
+            };
+
+            let sample = sample_from_probe_result(
+                interface_reader.probe_connectivity(&interface_id, &request),
+                &request,
+            );
+
+            if sender.send(AppEvent::Connectivity(sample)).await.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn sample_from_probe_result(
+    result: Result<ConnectivitySample, crate::interface_reader::InterfaceReaderError>,
+    request: &ConnectivityProbeRequest,
+) -> ConnectivitySample {
+    match result {
+        Ok(sample) => sample,
+        Err(err) => ConnectivitySample {
+            id: request.id.clone(),
+            timestamp_ms: timestamp_ms(),
+            status: ProbeStatus::Failed,
+            latency_ms: None,
+            error: Some(err.to_string()),
+        },
+    }
+}
+
+fn timestamp_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample_from_probe_result;
+    use crate::interface_reader::ConnectivityProbeRequest;
+    use crate::interface_reader::InterfaceReaderError;
+    use crate::types::ConnectivitySample;
+    use crate::types::ProbeId;
+    use crate::types::ProbeStatus;
+
+    #[test]
+    fn successful_probe_result_is_forwarded_unchanged() {
+        let request = ConnectivityProbeRequest::internet();
+        let sample = ConnectivitySample {
+            id: ProbeId::Internet,
+            timestamp_ms: 1_234,
+            status: ProbeStatus::Healthy,
+            latency_ms: Some(14.0),
+            error: None,
+        };
+
+        let forwarded = sample_from_probe_result(Ok(sample.clone()), &request);
+
+        assert!(matches!(forwarded.id, ProbeId::Internet));
+        assert_eq!(forwarded.timestamp_ms, 1_234);
+        assert!(matches!(forwarded.status, ProbeStatus::Healthy));
+        assert_eq!(forwarded.latency_ms, Some(14.0));
+        assert_eq!(forwarded.error, None);
+    }
+
+    #[test]
+    fn failed_probe_result_becomes_failed_sample() {
+        let request = ConnectivityProbeRequest::internet();
+
+        let sample = sample_from_probe_result(
+            Err(InterfaceReaderError::SystemCall("boom".to_string())),
+            &request,
+        );
+
+        assert!(matches!(sample.id, ProbeId::Internet));
+        assert!(matches!(sample.status, ProbeStatus::Failed));
+        assert_eq!(sample.latency_ms, None);
+        assert_eq!(sample.error, Some("system call failed: boom".to_string()));
+        assert!(sample.timestamp_ms > 0);
+    }
+}
