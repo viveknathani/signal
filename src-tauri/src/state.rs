@@ -17,20 +17,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn bootstrap() -> Self {
-        let available_interfaces = vec![
-            NetworkInterface {
-                id: "en0".to_string(),
-                kind: InterfaceKind::Wifi,
-                display_name: "Wi-Fi".to_string(),
-            },
-            NetworkInterface {
-                id: "en1".to_string(),
-                kind: InterfaceKind::Ethernet,
-                display_name: "Ethernet".to_string(),
-            },
-        ];
-
+    pub fn bootstrap(available_interfaces: Vec<NetworkInterface>) -> Self {
         let mut state = Self {
             available_interfaces,
             selected_interface: None,
@@ -39,7 +26,17 @@ impl AppState {
             connectivity_history: Vec::new(),
         };
 
-        state.select_interface("en0".to_string());
+        let default_interface_id = state
+            .available_interfaces
+            .iter()
+            .find(|interface| matches!(interface.kind, InterfaceKind::Wifi))
+            .or_else(|| state.available_interfaces.first())
+            .map(|interface| interface.id.clone());
+
+        if let Some(interface_id) = default_interface_id {
+            state.select_interface(interface_id);
+        }
+
         state
     }
 

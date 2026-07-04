@@ -3080,9 +3080,14 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "signal"
 version = "0.1.0"
 dependencies = [
+ "core-foundation",
+ "core-foundation-sys",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
+ "socket2",
+ "system-configuration-sys",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
@@ -3279,6 +3284,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.118",
+]
+
+[[package]]
+name = "system-configuration-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
+dependencies = [
+ "core-foundation-sys",
+ "libc",
 ]
 
 [[package]]

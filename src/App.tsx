@@ -13,8 +13,13 @@ const APP_STATE_UPDATED_EVENT = "app://state-updated";
 const THROUGHPUT_SAMPLE_EVENT = "app://throughput-sample";
 
 function formatRate(bytesPerSecond: number) {
-  const mbps = (bytesPerSecond * 8) / 1_000_000;
-  return `${mbps.toFixed(1)} Mbps`;
+  const kilobytesPerSecond = bytesPerSecond / 1_000;
+
+  if (kilobytesPerSecond >= 1_000) {
+    return `${(kilobytesPerSecond / 1_000).toFixed(1)} MB/s`;
+  }
+
+  return `${kilobytesPerSecond.toFixed(1)} KB/s`;
 }
 
 function formatLatency(sample: ConnectivitySample | undefined) {
