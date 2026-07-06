@@ -39,12 +39,6 @@ export interface NetworkInterfaceSnapshot {
   mtu: number | null;
   mac_address: string | null;
   throughput: ThroughputSample | null;
-  wifi: {
-    ssid: string | null;
-    tx_rate_mbps: number | null;
-    security: string | null;
-    standard: string | null;
-  } | null;
   probes: ConnectivitySample[];
 }
 

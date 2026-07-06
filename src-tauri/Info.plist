@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>NSLocationWhenInUseUsageDescription</key>
-  <string>Signal uses location access on macOS to read the current Wi-Fi SSID and related wireless network details for the selected interface.</string>
-</dict>
-</plist>

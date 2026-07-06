@@ -29,8 +29,6 @@ core-foundation = "0.10.1"
 system-configuration-sys = "0.6.0"
 socket2 = "0.6.4"
 core-foundation-sys = "0.8.7"
-objc2-core-wlan = "0.3.2"
-objc2-foundation = "0.3.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

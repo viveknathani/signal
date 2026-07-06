@@ -18,7 +18,6 @@ use crate::types::InterfaceStatus;
 use crate::types::NetworkInterface;
 use crate::types::NetworkInterfaceSnapshot;
 use crate::types::ThroughputSample;
-use crate::types::WifiSnapshot;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,12 +94,6 @@ impl AppState {
             mtu: Some(1500),
             mac_address: None,
             throughput: None,
-            wifi: (matches!(interface.kind, InterfaceKind::Wifi)).then_some(WifiSnapshot {
-                ssid: Some("Signal Lab".to_string()),
-                tx_rate_mbps: Some(866.0),
-                security: Some("WPA3".to_string()),
-                standard: Some("802.11ax".to_string()),
-            }),
             probes: Vec::new(),
         }
     }

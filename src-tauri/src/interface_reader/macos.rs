@@ -12,7 +12,6 @@ use crate::types::IpScope;
 use crate::types::NetworkInterface;
 use crate::types::NetworkInterfaceSnapshot;
 use crate::types::ProbeStatus;
-use crate::types::WifiSnapshot;
 use core::ffi::c_void;
 use core_foundation::base::TCFType;
 use core_foundation::string::CFString;
@@ -50,10 +49,6 @@ use libc::IPPROTO_IP;
 use libc::IPPROTO_IPV6;
 use libc::SOCK_DGRAM;
 use libc::{self};
-use objc2_core_wlan::CWPHYMode;
-use objc2_core_wlan::CWSecurity;
-use objc2_core_wlan::CWWiFiClient;
-use objc2_foundation::NSString;
 use socket2::Domain;
 use socket2::Protocol;
 use socket2::SockAddr;
@@ -140,7 +135,6 @@ impl InterfaceReader for MacOsInterfaceReader {
             mtu: live_data.mtu,
             mac_address: metadata.mac_address,
             throughput: None,
-            wifi: read_wifi_snapshot(&interface_id, &metadata.kind),
             probes: Vec::new(),
         })
     }
@@ -210,91 +204,6 @@ struct LiveInterfaceData {
     is_running: bool,
     ip_addresses: Vec<IpAddress>,
     mtu: Option<u32>,
-}
-
-fn read_wifi_snapshot(interface_id: &str, kind: &InterfaceKind) -> Option<WifiSnapshot> {
-    if !matches!(kind, InterfaceKind::Wifi) {
-        return None;
-    }
-
-    let interface_name = NSString::from_str(interface_id);
-    let interface =
-        unsafe { CWWiFiClient::sharedWiFiClient().interfaceWithName(Some(&interface_name)) }?;
-    let snapshot = WifiSnapshot {
-        ssid: unsafe { interface.ssid().map(|ssid| ssid.to_string()) },
-        tx_rate_mbps: unsafe {
-            let tx_rate = interface.transmitRate();
-            (tx_rate > 0.0).then_some(tx_rate)
-        },
-        security: unsafe { map_cw_security(interface.security()) },
-        standard: unsafe { map_cw_phy_mode(interface.activePHYMode()) },
-    };
-
-    (snapshot.ssid.is_some()
-        || snapshot.tx_rate_mbps.is_some()
-        || snapshot.security.is_some()
-        || snapshot.standard.is_some())
-    .then_some(snapshot)
-}
-
-fn map_cw_phy_mode(phy_mode: CWPHYMode) -> Option<String> {
-    let standard = if phy_mode == CWPHYMode::Mode11a {
-        "802.11a"
-    } else if phy_mode == CWPHYMode::Mode11b {
-        "802.11b"
-    } else if phy_mode == CWPHYMode::Mode11g {
-        "802.11g"
-    } else if phy_mode == CWPHYMode::Mode11n {
-        "802.11n"
-    } else if phy_mode == CWPHYMode::Mode11ac {
-        "802.11ac"
-    } else if phy_mode == CWPHYMode::Mode11ax {
-        "802.11ax"
-    } else {
-        return None;
-    };
-
-    Some(standard.to_string())
-}
-
-fn map_cw_security(security: CWSecurity) -> Option<String> {
-    let label = if security == CWSecurity::None {
-        "Open"
-    } else if security == CWSecurity::WEP {
-        "WEP"
-    } else if security == CWSecurity::WPAPersonal {
-        "WPA Personal"
-    } else if security == CWSecurity::WPAPersonalMixed {
-        "WPA Personal Mixed"
-    } else if security == CWSecurity::WPA2Personal {
-        "WPA2 Personal"
-    } else if security == CWSecurity::Personal {
-        "Personal"
-    } else if security == CWSecurity::DynamicWEP {
-        "Dynamic WEP"
-    } else if security == CWSecurity::WPAEnterprise {
-        "WPA Enterprise"
-    } else if security == CWSecurity::WPAEnterpriseMixed {
-        "WPA Enterprise Mixed"
-    } else if security == CWSecurity::WPA2Enterprise {
-        "WPA2 Enterprise"
-    } else if security == CWSecurity::Enterprise {
-        "Enterprise"
-    } else if security == CWSecurity::WPA3Personal {
-        "WPA3 Personal"
-    } else if security == CWSecurity::WPA3Enterprise {
-        "WPA3 Enterprise"
-    } else if security == CWSecurity::WPA3Transition {
-        "WPA3 Transition"
-    } else if security == CWSecurity::OWE {
-        "OWE"
-    } else if security == CWSecurity::OWETransition {
-        "OWE Transition"
-    } else {
-        return None;
-    };
-
-    Some(label.to_string())
 }
 
 fn probe_gateway(
@@ -854,22 +763,6 @@ mod tests {
             map_interface_kind(ethernet_type, "Thunderbolt Bridge"),
             Some(InterfaceKind::ThunderBolt)
         ));
-    }
-
-    #[test]
-    fn maps_corewlan_security_to_label() {
-        assert_eq!(
-            map_cw_security(CWSecurity::WPA2Personal).as_deref(),
-            Some("WPA2 Personal")
-        );
-    }
-
-    #[test]
-    fn maps_corewlan_phy_mode_to_standard() {
-        assert_eq!(
-            map_cw_phy_mode(CWPHYMode::Mode11ax).as_deref(),
-            Some("802.11ax")
-        );
     }
 
     #[cfg(target_os = "macos")]

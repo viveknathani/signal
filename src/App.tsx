@@ -53,10 +53,6 @@ function formatProbeLabel(probeId: ConnectivitySample["id"]) {
   }
 }
 
-function formatWifiValue(value: string | null | undefined) {
-  return value && value.trim().length > 0 ? value : "Unavailable";
-}
-
 function latestProbeById(
   snapshot: NetworkInterfaceSnapshot | null,
   history: ConnectivitySample[],
@@ -170,7 +166,6 @@ function App() {
   const latestProbes = PROBE_ORDER.map((probeId) =>
     latestProbeById(appState.latest_interface_snapshot, appState.connectivity_history, probeId),
   );
-  const wifi = appState.latest_interface_snapshot?.wifi;
 
   return (
     <main className="shell">
@@ -279,38 +274,6 @@ function App() {
             })}
           </div>
         </article>
-
-        {wifi ? (
-          <article className="panel">
-            <div className="panel-header">
-              <h2>Wi-Fi</h2>
-              <span>{appState.latest_interface_snapshot?.display_name ?? "Wireless"}</span>
-            </div>
-
-            <div className="metric-grid">
-              <div className="metric">
-                <span>SSID</span>
-                <strong>{formatWifiValue(wifi.ssid)}</strong>
-              </div>
-              <div className="metric">
-                <span>TX rate</span>
-                <strong>
-                  {wifi.tx_rate_mbps != null
-                    ? `${wifi.tx_rate_mbps.toFixed(0)} Mbps`
-                    : "Unavailable"}
-                </strong>
-              </div>
-              <div className="metric">
-                <span>Security</span>
-                <strong>{formatWifiValue(wifi.security)}</strong>
-              </div>
-              <div className="metric">
-                <span>Standard</span>
-                <strong>{formatWifiValue(wifi.standard)}</strong>
-              </div>
-            </div>
-          </article>
-        ) : null}
       </section>
     </main>
   );

@@ -40,7 +40,6 @@ pub struct NetworkInterfaceSnapshot {
     pub mtu: Option<u32>,
     pub mac_address: Option<String>,
     pub throughput: Option<ThroughputSample>,
-    pub wifi: Option<WifiSnapshot>,
     pub probes: Vec<ConnectivitySample>,
 }
 
@@ -84,14 +83,6 @@ pub struct ThroughputSample {
     pub tx_packets_per_sec: f64,
     pub rx_errors_per_sec: f64,
     pub tx_errors_per_sec: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct WifiSnapshot {
-    pub ssid: Option<String>,
-    pub tx_rate_mbps: Option<f64>,
-    pub security: Option<String>,
-    pub standard: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
