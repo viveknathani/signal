@@ -21,6 +21,13 @@ use crate::types::ThroughputSample;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
+use tauri::menu::MenuBuilder;
+use tauri::menu::MenuItemBuilder;
+use tauri::menu::PredefinedMenuItem;
+use tauri::tray::MouseButton;
+use tauri::tray::MouseButtonState;
+use tauri::tray::TrayIconBuilder;
+use tauri::tray::TrayIconEvent;
 use tauri::AppHandle;
 use tauri::Emitter;
 use tauri::Manager;
@@ -33,6 +40,11 @@ const THROUGHPUT_SAMPLE_INTERVAL_MS: i64 = 1_000;
 const CONNECTIVITY_SAMPLE_INTERVAL_MS: i64 = 5_000;
 const SAMPLE_RETENTION_WINDOW_MS: i64 = 2 * 24 * 60 * 60 * 1_000;
 const SAMPLE_RETENTION_CLEANUP_INTERVAL_SECS: u64 = 60 * 60;
+const TRAY_ID: &str = "throughput-status";
+const TRAY_MENU_OPEN_ID: &str = "open-dashboard";
+const TRAY_MENU_QUIT_ID: &str = "quit-signal";
+const TRAY_IDLE_THRESHOLD_BYTES_PER_SEC: f64 = 2_000.0;
+const TRAY_NEUTRAL_RATIO_THRESHOLD: f64 = 0.15;
 pub const APP_STATE_UPDATED_EVENT: &str = "app://state-updated";
 pub const THROUGHPUT_SAMPLE_EVENT: &str = "app://throughput-sample";
 
@@ -262,6 +274,7 @@ fn start_event_reducer(
             let snapshot = state_guard.clone();
             drop(state_guard);
 
+            sync_tray_status(&app_handle, &snapshot);
             let _ = app_handle.emit(APP_STATE_UPDATED_EVENT, &snapshot);
         }
     });
@@ -360,6 +373,137 @@ fn trim_history_by_time<T>(items: &mut Vec<T>, timestamp_ms: impl Fn(&T) -> i64)
     }
 }
 
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let open_item = MenuItemBuilder::with_id(TRAY_MENU_OPEN_ID, "Open Signal").build(app)?;
+    let quit_item = MenuItemBuilder::with_id(TRAY_MENU_QUIT_ID, "Quit Signal").build(app)?;
+    let menu = MenuBuilder::new(app)
+        .item(&open_item)
+        .separator()
+        .item(&quit_item)
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, Some("Hide Signal"))?)
+        .build()?;
+
+    let app_handle = app.handle().clone();
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip("Signal")
+        .title(tray_title(None))
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            TRAY_MENU_OPEN_ID => open_main_window(app),
+            TRAY_MENU_QUIT_ID => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(move |_tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                open_main_window(&app_handle);
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone()).icon_as_template(true);
+    }
+
+    tray_builder.build(app)?;
+    Ok(())
+}
+
+fn open_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        eprintln!("signal tray: failed to find main window");
+        return;
+    };
+
+    if let Err(err) = window.unminimize() {
+        eprintln!("signal tray: failed to unminimize main window: {err}");
+    }
+    if let Err(err) = window.show() {
+        eprintln!("signal tray: failed to show main window: {err}");
+    }
+    if let Err(err) = window.set_focus() {
+        eprintln!("signal tray: failed to focus main window: {err}");
+    }
+}
+
+fn sync_tray_status(app: &AppHandle, state: &AppState) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+
+    let _ = tray.set_title(Some(&tray_title(state.latest_interface_snapshot.as_ref())));
+}
+
+fn tray_title(snapshot: Option<&NetworkInterfaceSnapshot>) -> String {
+    let status = snapshot
+        .and_then(|snapshot| snapshot.throughput.as_ref())
+        .map(tray_signal_state)
+        .unwrap_or(TrafficLightState::Neutral);
+    let speeds = snapshot.and_then(|snapshot| snapshot.throughput.as_ref());
+
+    match speeds {
+        Some(sample) => format!(
+            "{} ↓{} ↑{}",
+            status.icon(),
+            format_tray_rate(sample.rx_bytes_per_sec),
+            format_tray_rate(sample.tx_bytes_per_sec)
+        ),
+        None => format!("{} ↓-- ↑--", status.icon()),
+    }
+}
+
+fn tray_signal_state(sample: &ThroughputSample) -> TrafficLightState {
+    let download = sample.rx_bytes_per_sec.max(0.0);
+    let upload = sample.tx_bytes_per_sec.max(0.0);
+    let peak = download.max(upload);
+
+    if peak < TRAY_IDLE_THRESHOLD_BYTES_PER_SEC {
+        return TrafficLightState::Neutral;
+    }
+
+    let delta_ratio = (download - upload).abs() / peak;
+    if delta_ratio <= TRAY_NEUTRAL_RATIO_THRESHOLD {
+        TrafficLightState::Neutral
+    } else if download > upload {
+        TrafficLightState::DownloadHeavy
+    } else {
+        TrafficLightState::UploadHeavy
+    }
+}
+
+fn format_tray_rate(bytes_per_second: f64) -> String {
+    let kilobytes_per_second = (bytes_per_second.max(0.0)) / 1_000.0;
+    if kilobytes_per_second >= 1_000.0 {
+        format!("{:.1}M/s", kilobytes_per_second / 1_000.0)
+    } else {
+        format!("{:.0}K/s", kilobytes_per_second)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrafficLightState {
+    DownloadHeavy,
+    UploadHeavy,
+    Neutral,
+}
+
+impl TrafficLightState {
+    fn icon(self) -> &'static str {
+        match self {
+            Self::DownloadHeavy => "🔴",
+            Self::UploadHeavy => "🟢",
+            Self::Neutral => "🟡",
+        }
+    }
+}
+
 #[tauri::command]
 async fn get_initial_state(runtime: tauri::State<'_, RuntimeHandle>) -> Result<AppState, String> {
     Ok(runtime.snapshot().await)
@@ -378,6 +522,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            build_tray(app)?;
+
             let runtime = match build_runtime(app.handle().clone()) {
                 Ok(runtime) => runtime,
                 Err(err) => {
@@ -385,7 +531,9 @@ pub fn run() {
                     return Err(Box::new(err));
                 }
             };
+            let initial_state = tauri::async_runtime::block_on(runtime.snapshot());
             app.manage(runtime);
+            sync_tray_status(&app.handle().clone(), &initial_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -394,4 +542,56 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(rx_bytes_per_sec: f64, tx_bytes_per_sec: f64) -> ThroughputSample {
+        ThroughputSample {
+            interface_id: "en0".to_string(),
+            timestamp_ms: 0,
+            rx_bytes_per_sec,
+            tx_bytes_per_sec,
+            rx_packets_per_sec: 0.0,
+            tx_packets_per_sec: 0.0,
+            rx_errors_per_sec: 0.0,
+            tx_errors_per_sec: 0.0,
+        }
+    }
+
+    #[test]
+    fn tray_signal_is_red_when_download_is_meaningfully_higher() {
+        assert_eq!(
+            tray_signal_state(&sample(91_000.0, 11_300.0)),
+            TrafficLightState::DownloadHeavy
+        );
+    }
+
+    #[test]
+    fn tray_signal_is_green_when_upload_is_meaningfully_higher() {
+        assert_eq!(
+            tray_signal_state(&sample(12_000.0, 80_000.0)),
+            TrafficLightState::UploadHeavy
+        );
+    }
+
+    #[test]
+    fn tray_signal_is_yellow_when_traffic_is_idle_or_balanced() {
+        assert_eq!(
+            tray_signal_state(&sample(1_000.0, 500.0)),
+            TrafficLightState::Neutral
+        );
+        assert_eq!(
+            tray_signal_state(&sample(40_000.0, 44_000.0)),
+            TrafficLightState::Neutral
+        );
+    }
+
+    #[test]
+    fn tray_rate_format_switches_to_megabytes() {
+        assert_eq!(format_tray_rate(950_000.0), "950K/s");
+        assert_eq!(format_tray_rate(1_250_000.0), "1.3M/s");
+    }
 }

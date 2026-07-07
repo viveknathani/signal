@@ -1,15 +1,15 @@
-1. [ ] Build the macOS tray/menu bar shell in Tauri.
-2. [ ] Decide whether the dashboard opens as a popover-style window or a standard app window.
-3. [ ] Make clicking the menu bar item open the Signal dashboard reliably.
-4. [ ] Keep the dashboard fast to open from the menu bar with live state already hydrated.
-5. [ ] Preserve the single-writer runtime architecture while adding menu bar behavior.
-6. [ ] Confirm the selected interface flow works cleanly from launch through live updates.
-7. [ ] Continue showing real throughput, interface, and connectivity data from Rust collectors.
-8. [ ] Define the exact threshold logic for red, green, and yellow traffic-light states.
-9. [ ] Show live download and upload activity in the taskbar using traffic-light states.
-10. [ ] Render the taskbar indicator red when download is meaningfully higher than upload.
-11. [ ] Render the taskbar indicator green when upload is meaningfully higher than download.
-12. [ ] Render the taskbar indicator yellow when download and upload are roughly neutral.
+1. [x] Build the macOS tray/menu bar shell in Tauri.
+2. [x] Decide whether the dashboard opens as a popover-style window or a standard app window.
+3. [x] Make clicking the menu bar item open the Signal dashboard reliably.
+4. [x] Keep the dashboard fast to open from the menu bar with live state already hydrated.
+5. [x] Preserve the single-writer runtime architecture while adding menu bar behavior.
+6. [x] Confirm the selected interface flow works cleanly from launch through live updates.
+7. [x] Continue showing real throughput, interface, and connectivity data from Rust collectors.
+8. [x] Define the exact threshold logic for red, green, and yellow traffic-light states.
+9. [x] Show live download and upload activity in the taskbar using traffic-light states.
+10. [x] Render the taskbar indicator red when download is meaningfully higher than upload.
+11. [x] Render the taskbar indicator green when upload is meaningfully higher than download.
+12. [x] Render the taskbar indicator yellow when download and upload are roughly neutral.
 13. [ ] Add a menu bar friendly compact state for when the app is running without the full dashboard open.
 14. [ ] Add a compact summary area that highlights current speed, interface, and health.
 15. [ ] Improve the interfaces panel so the selected interface is obvious and elegant.
