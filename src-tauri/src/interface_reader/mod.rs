@@ -29,9 +29,9 @@ impl ConnectivityProbeRequest {
     pub fn internet() -> Self {
         Self {
             id: ProbeId::Internet,
-            host: "1.1.1.1".to_string(),
-            port: 443,
-            timeout_ms: 1_500,
+            host: "captive.apple.com".to_string(),
+            port: 80,
+            timeout_ms: 2_000,
         }
     }
 
@@ -44,17 +44,8 @@ impl ConnectivityProbeRequest {
         }
     }
 
-    pub fn http() -> Self {
-        Self {
-            id: ProbeId::Http,
-            host: "captive.apple.com".to_string(),
-            port: 80,
-            timeout_ms: 2_000,
-        }
-    }
-
     pub fn all() -> Vec<Self> {
-        vec![Self::gateway(), Self::internet(), Self::dns(), Self::http()]
+        vec![Self::gateway(), Self::dns(), Self::internet()]
     }
 }
 

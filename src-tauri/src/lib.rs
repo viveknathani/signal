@@ -239,6 +239,10 @@ fn start_event_reducer(
                     }
                 }
                 AppEvent::Throughput(sample) => {
+                    if !is_valid_throughput_sample(&sample) {
+                        continue;
+                    }
+
                     let _ = store.insert_throughput_sample(&sample);
                     state_guard.throughput_history.push(sample.clone());
                     trim_throughput_history(&mut state_guard.throughput_history);
@@ -292,6 +296,7 @@ fn hydrate_state_from_store(
     let interface_filter = state.selected_interface.as_deref();
     state.throughput_history =
         store.load_recent_throughput_samples(interface_filter, throughput_history_limit())?;
+    state.throughput_history.retain(is_valid_throughput_sample);
     state.connectivity_history =
         store.load_recent_connectivity_samples(interface_filter, connectivity_history_limit())?;
 
@@ -351,6 +356,13 @@ fn trim_throughput_history(items: &mut Vec<ThroughputSample>) {
     trim_history_by_time(items, |sample| sample.timestamp_ms);
 }
 
+fn is_valid_throughput_sample(sample: &ThroughputSample) -> bool {
+    sample.rx_bytes_per_sec.is_finite()
+        && sample.tx_bytes_per_sec.is_finite()
+        && sample.rx_bytes_per_sec >= 0.0
+        && sample.tx_bytes_per_sec >= 0.0
+}
+
 fn trim_connectivity_history(items: &mut Vec<ConnectivitySample>) {
     trim_history_by_time(items, |sample| sample.timestamp_ms);
 }
@@ -385,10 +397,10 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .build()?;
 
     let app_handle = app.handle().clone();
-    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+    let tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip("Signal")
-        .title(tray_title(None))
+        .title(tray_title(None, None))
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             TRAY_MENU_OPEN_ID => open_main_window(app),
@@ -407,10 +419,6 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 open_main_window(&app_handle);
             }
         });
-
-    if let Some(icon) = app.default_window_icon() {
-        tray_builder = tray_builder.icon(icon.clone()).icon_as_template(true);
-    }
 
     tray_builder.build(app)?;
     Ok(())
@@ -438,25 +446,36 @@ fn sync_tray_status(app: &AppHandle, state: &AppState) {
         return;
     };
 
-    let _ = tray.set_title(Some(&tray_title(state.latest_interface_snapshot.as_ref())));
+    let last_sample = state
+        .latest_interface_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.throughput.as_ref())
+        .or_else(|| state.throughput_history.last());
+    let _ = tray.set_title(Some(&tray_title(
+        state.latest_interface_snapshot.as_ref(),
+        last_sample,
+    )));
 }
 
-fn tray_title(snapshot: Option<&NetworkInterfaceSnapshot>) -> String {
-    let status = snapshot
-        .and_then(|snapshot| snapshot.throughput.as_ref())
+fn tray_title(
+    snapshot: Option<&NetworkInterfaceSnapshot>,
+    sample: Option<&ThroughputSample>,
+) -> String {
+    let status = sample
+        .or_else(|| snapshot.and_then(|snapshot| snapshot.throughput.as_ref()))
         .map(tray_signal_state)
         .unwrap_or(TrafficLightState::Neutral);
-    let speeds = snapshot.and_then(|snapshot| snapshot.throughput.as_ref());
 
-    match speeds {
-        Some(sample) => format!(
-            "{} ↓{} ↑{}",
-            status.icon(),
-            format_tray_rate(sample.rx_bytes_per_sec),
-            format_tray_rate(sample.tx_bytes_per_sec)
-        ),
-        None => format!("{} ↓-- ↑--", status.icon()),
-    }
+    let sample = sample.or_else(|| snapshot.and_then(|snapshot| snapshot.throughput.as_ref()));
+    let download = sample.map(|sample| sample.rx_bytes_per_sec).unwrap_or(0.0);
+    let upload = sample.map(|sample| sample.tx_bytes_per_sec).unwrap_or(0.0);
+
+    format!(
+        "{}↓{} ↑{}",
+        status.icon(),
+        format_tray_rate(download),
+        format_tray_rate(upload)
+    )
 }
 
 fn tray_signal_state(sample: &ThroughputSample) -> TrafficLightState {
@@ -481,9 +500,9 @@ fn tray_signal_state(sample: &ThroughputSample) -> TrafficLightState {
 fn format_tray_rate(bytes_per_second: f64) -> String {
     let kilobytes_per_second = (bytes_per_second.max(0.0)) / 1_000.0;
     if kilobytes_per_second >= 1_000.0 {
-        format!("{:.1}M/s", kilobytes_per_second / 1_000.0)
+        format!("{:>4.1}MB/s", kilobytes_per_second / 1_000.0)
     } else {
-        format!("{:.0}K/s", kilobytes_per_second)
+        format!("{:>4.1}KB/s", kilobytes_per_second)
     }
 }
 
@@ -497,8 +516,8 @@ enum TrafficLightState {
 impl TrafficLightState {
     fn icon(self) -> &'static str {
         match self {
-            Self::DownloadHeavy => "🔴",
-            Self::UploadHeavy => "🟢",
+            Self::DownloadHeavy => "🟢",
+            Self::UploadHeavy => "🔵",
             Self::Neutral => "🟡",
         }
     }

@@ -87,7 +87,7 @@ mod tests {
             status: ProbeStatus::Healthy,
             latency_ms: Some(14.0),
             error: None,
-            detail: Some("1.1.1.1:443".to_string()),
+            detail: Some("captive.apple.com:80".to_string()),
         };
 
         let forwarded = sample_from_probe_result(Ok(sample.clone()), &request);
@@ -97,7 +97,7 @@ mod tests {
         assert!(matches!(forwarded.status, ProbeStatus::Healthy));
         assert_eq!(forwarded.latency_ms, Some(14.0));
         assert_eq!(forwarded.error, None);
-        assert_eq!(forwarded.detail, Some("1.1.1.1:443".to_string()));
+        assert_eq!(forwarded.detail, Some("captive.apple.com:80".to_string()));
     }
 
     #[test]
@@ -121,10 +121,9 @@ mod tests {
     fn all_probe_requests_cover_every_probe_kind() {
         let requests = ConnectivityProbeRequest::all();
 
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 3);
         assert!(matches!(requests[0].id, ProbeId::Gateway));
-        assert!(matches!(requests[1].id, ProbeId::Internet));
-        assert!(matches!(requests[2].id, ProbeId::Dns));
-        assert!(matches!(requests[3].id, ProbeId::Http));
+        assert!(matches!(requests[1].id, ProbeId::Dns));
+        assert!(matches!(requests[2].id, ProbeId::Internet));
     }
 }

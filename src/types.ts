@@ -16,7 +16,7 @@ export interface ThroughputSample {
 }
 
 export interface ConnectivitySample {
-  id: "Gateway" | "Internet" | "Dns" | "Http";
+  id: "Gateway" | "Internet" | "Dns";
   timestamp_ms: number;
   status: "Unknown" | "Healthy" | "Failed";
   latency_ms: number | null;

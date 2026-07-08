@@ -100,7 +100,6 @@ pub enum ProbeId {
     Gateway,
     Internet,
     Dns,
-    Http,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

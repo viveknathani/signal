@@ -480,7 +480,7 @@ mod tests {
             status: ProbeStatus::Healthy,
             latency_ms: Some(12.0),
             error: None,
-            detail: Some("1.1.1.1:443".to_string()),
+            detail: Some("captive.apple.com:80".to_string()),
         };
         let dns_sample = ConnectivitySample {
             id: ProbeId::Dns,
@@ -539,7 +539,7 @@ mod tests {
             status: ProbeStatus::Healthy,
             latency_ms: Some(12.0),
             error: None,
-            detail: Some("1.1.1.1:443".to_string()),
+            detail: Some("captive.apple.com:80".to_string()),
         };
         let recent_sample = ThroughputSample {
             interface_id: "en0".to_string(),

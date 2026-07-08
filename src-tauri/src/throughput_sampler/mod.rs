@@ -74,22 +74,22 @@ fn throughput_sample_from_counters(
     Some(ThroughputSample {
         interface_id: interface_id.to_string(),
         timestamp_ms: current.timestamp_ms,
-        rx_bytes_per_sec: counter_rate(previous.rx_bytes, current.rx_bytes, elapsed_secs),
-        tx_bytes_per_sec: counter_rate(previous.tx_bytes, current.tx_bytes, elapsed_secs),
-        rx_packets_per_sec: counter_rate(previous.rx_packets, current.rx_packets, elapsed_secs),
-        tx_packets_per_sec: counter_rate(previous.tx_packets, current.tx_packets, elapsed_secs),
-        rx_errors_per_sec: counter_rate(previous.rx_errors, current.rx_errors, elapsed_secs),
-        tx_errors_per_sec: counter_rate(previous.tx_errors, current.tx_errors, elapsed_secs),
+        rx_bytes_per_sec: counter_rate(previous.rx_bytes, current.rx_bytes, elapsed_secs)?,
+        tx_bytes_per_sec: counter_rate(previous.tx_bytes, current.tx_bytes, elapsed_secs)?,
+        rx_packets_per_sec: counter_rate(previous.rx_packets, current.rx_packets, elapsed_secs)?,
+        tx_packets_per_sec: counter_rate(previous.tx_packets, current.tx_packets, elapsed_secs)?,
+        rx_errors_per_sec: counter_rate(previous.rx_errors, current.rx_errors, elapsed_secs)?,
+        tx_errors_per_sec: counter_rate(previous.tx_errors, current.tx_errors, elapsed_secs)?,
     })
 }
 
-fn counter_rate(previous: u64, current: u64, elapsed_secs: f64) -> f64 {
-    current.wrapping_sub(previous) as f64 / elapsed_secs
+fn counter_rate(previous: u64, current: u64, elapsed_secs: f64) -> Option<f64> {
+    let delta = current.checked_sub(previous)?;
+    Some(delta as f64 / elapsed_secs)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::counter_rate;
     use super::throughput_sample_from_counters;
     use crate::interface_reader::InterfaceCounters;
 
@@ -127,8 +127,26 @@ mod tests {
     }
 
     #[test]
-    fn counter_rate_handles_wraparound() {
-        let rate = counter_rate(u64::MAX - 4, 7, 1.0);
-        assert_eq!(rate, 12.0);
+    fn sample_is_dropped_when_counters_go_backwards() {
+        let previous = InterfaceCounters {
+            timestamp_ms: 1_000,
+            rx_bytes: 4_000,
+            tx_bytes: 2_000,
+            rx_packets: 100,
+            tx_packets: 80,
+            rx_errors: 4,
+            tx_errors: 2,
+        };
+        let current = InterfaceCounters {
+            timestamp_ms: 2_000,
+            rx_bytes: 100,
+            tx_bytes: 50,
+            rx_packets: 10,
+            tx_packets: 8,
+            rx_errors: 0,
+            tx_errors: 0,
+        };
+
+        assert!(throughput_sample_from_counters("en0", &previous, &current).is_none());
     }
 }

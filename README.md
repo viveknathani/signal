@@ -13,8 +13,8 @@ Signal is a native macOS network monitor built with Tauri, Rust, and React.
 
 ## Traffic Light Rules
 
-- `🔴` means download is meaningfully higher than upload.
-- `🟢` means upload is meaningfully higher than download.
+- `🟢` means download is meaningfully higher than upload.
+- `🔵` means upload is meaningfully higher than download.
 - `🟡` means traffic is roughly balanced or effectively idle.
 - Idle traffic is treated as neutral when both rates are below `2 KB/s`.
 - Balanced traffic is treated as neutral when the delta is within `15%` of the higher side.
@@ -23,7 +23,7 @@ Signal is a native macOS network monitor built with Tauri, Rust, and React.
 
 - Interface inventory is read from macOS APIs.
 - Throughput is sampled from real interface counters.
-- Connectivity probes track `Gateway`, `Internet`, `Dns`, and `Http`.
+- Connectivity probes track `Gateway`, `Dns`, and `Internet`.
 - In-memory history is bounded to the last 10 minutes.
 - SQLite keeps time-series samples and clears entries older than 2 days in the background.
 
