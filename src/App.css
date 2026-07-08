@@ -104,7 +104,7 @@ select {
 }
 
 .interface-select-shell {
-  min-width: 220px;
+  min-width: 156px;
 }
 
 .interface-select-shell span,
@@ -117,18 +117,19 @@ select {
 
 .interface-select {
   appearance: none;
-  background: var(--surface);
+  background: transparent;
   color: #fafafa;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 10px;
-  padding: 14px 42px 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 9px 34px 9px 12px;
+  font-size: 0.88rem;
   background-image:
     linear-gradient(45deg, transparent 50%, #f4f4f4 50%),
     linear-gradient(135deg, #f4f4f4 50%, transparent 50%);
   background-position:
-    calc(100% - 22px) calc(50% - 3px),
-    calc(100% - 16px) calc(50% - 3px);
-  background-size: 6px 6px, 6px 6px;
+    calc(100% - 18px) calc(50% - 2px),
+    calc(100% - 13px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
   outline: none;
 }
@@ -303,12 +304,11 @@ select {
 }
 
 .connectivity-summary {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 12px;
-  padding: 14px 16px;
-  color: #f4f4f4;
-  background: rgba(255, 255, 255, 0.03);
-  line-height: 1.5;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--text-dim);
+  line-height: 1.55;
+  font-size: 0.95rem;
 }
 
 .section-divider {
