@@ -194,33 +194,30 @@ function latestProbe(samples: ConnectivitySample[], probeId: ConnectivitySample[
 
 function connectivitySummary(
   interfaceName: string | null,
-  throughput: ThroughputSample | null,
   history: ConnectivitySample[],
 ) {
   const gateway = latestProbe(history, "Gateway");
   const dns = latestProbe(history, "Dns");
   const internet = latestProbe(history, "Internet");
   const name = interfaceName ?? "Selected interface";
-  const download = formatRate(throughput?.rx_bytes_per_sec ?? 0);
-  const upload = formatRate(throughput?.tx_bytes_per_sec ?? 0);
 
   if (gateway?.status === "Healthy" && dns?.status === "Healthy" && internet?.status === "Healthy") {
-    return `${name} is healthy. Download is ${download}, upload is ${upload}. Gateway, DNS, and internet are reachable.`;
+    return `${name} is healthy. Gateway, DNS, and internet are reachable.`;
   }
 
   if (gateway?.status === "Healthy" && dns?.status === "Failed") {
-    return `${name} is up, but DNS is failing. Download is ${download}, upload is ${upload}. Gateway is reachable while DNS is not.`;
+    return `${name} is up, but DNS is failing. Gateway is reachable while DNS is not.`;
   }
 
   if (gateway?.status === "Healthy" && internet?.status === "Failed") {
-    return `${name} is up, but internet reachability is failing. Download is ${download}, upload is ${upload}. Gateway and local link are present.`;
+    return `${name} is up, but internet reachability is failing. Gateway and local link are present.`;
   }
 
   if (gateway?.status === "Failed") {
-    return `${name} is selected, but the gateway is unreachable. Download is ${download}, upload is ${upload}.`;
+    return `${name} is selected, but the gateway is unreachable.`;
   }
 
-  return `${name} is being monitored. Download is ${download}, upload is ${upload}. Connectivity checks are still settling.`;
+  return `${name} is being monitored. Connectivity checks are still settling.`;
 }
 
 function ThroughputGraph({ samples }: { samples: ThroughputSample[] }) {
@@ -495,7 +492,6 @@ function App() {
   const interfaceOptions = selectInterfaceOptions(appState.available_interfaces, appState.selected_interface);
   const summary = connectivitySummary(
     appState.latest_interface_snapshot?.display_name ?? null,
-    activeSample,
     appState.connectivity_history,
   );
 
