@@ -91,6 +91,16 @@ select {
   font-size: 0.9rem;
   letter-spacing: 0.22em;
   text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dashboard-brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: block;
 }
 
 .interface-select-shell {

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent, useState } from "react";
+import signalMark from "../src-tauri/icons/app-icon.svg";
 import "./App.css";
 import type {
   AppState,
@@ -499,7 +500,10 @@ function App() {
     <main className="shell">
       <section className="dashboard">
         <header className="dashboard-header">
-          <div className="dashboard-brand">SIGNAL</div>
+          <div className="dashboard-brand">
+            <img alt="Signal logo" className="dashboard-brand-mark" src={signalMark} />
+            <span>SIGNAL</span>
+          </div>
 
           <label className="interface-select-shell" aria-label="Interface selector">
             <select
