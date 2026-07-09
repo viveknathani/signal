@@ -29,6 +29,12 @@ Signal is a native macOS network monitor built with Tauri, Rust, and React.
 
 ## Development
 
+- App icons are generated from the single source SVG at `src-tauri/icons/app-icon.svg`:
+
+```bash
+cargo tauri icon src-tauri/icons/app-icon.svg -o src-tauri/icons
+```
+
 - Start the frontend and Tauri shell:
 
 ```bash
