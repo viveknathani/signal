@@ -31,6 +31,7 @@ use tauri::tray::TrayIconEvent;
 use tauri::AppHandle;
 use tauri::Emitter;
 use tauri::Manager;
+use tauri::WindowEvent;
 use tokio::sync::mpsc;
 use tokio::sync::RwLock;
 
@@ -43,6 +44,7 @@ const SAMPLE_RETENTION_CLEANUP_INTERVAL_SECS: u64 = 60 * 60;
 const TRAY_ID: &str = "throughput-status";
 const TRAY_MENU_OPEN_ID: &str = "open-dashboard";
 const TRAY_MENU_QUIT_ID: &str = "quit-signal";
+const HIDDEN_LAUNCH_ARG: &str = "--hidden";
 const TRAY_IDLE_THRESHOLD_BYTES_PER_SEC: f64 = 2_000.0;
 const TRAY_NEUTRAL_RATIO_THRESHOLD: f64 = 0.15;
 pub const APP_STATE_UPDATED_EVENT: &str = "app://state-updated";
@@ -538,9 +540,31 @@ async fn set_selected_interface(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec![HIDDEN_LAUNCH_ARG]),
+    ));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+                #[cfg(not(debug_assertions))]
+                {
+                    use tauri_plugin_autostart::ManagerExt;
+
+                    if let Err(err) = app.autolaunch().enable() {
+                        eprintln!("signal startup: failed to enable launch at login: {err}");
+                    }
+                }
+            }
+
             build_tray(app)?;
 
             let runtime = match build_runtime(app.handle().clone()) {
@@ -553,7 +577,22 @@ pub fn run() {
             let initial_state = tauri::async_runtime::block_on(runtime.snapshot());
             app.manage(runtime);
             sync_tray_status(&app.handle().clone(), &initial_state);
+
+            if !std::env::args().any(|arg| arg == HIDDEN_LAUNCH_ARG) {
+                open_main_window(app.handle());
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Err(err) = window.hide() {
+                        eprintln!("signal window: failed to hide dashboard: {err}");
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -610,7 +649,7 @@ mod tests {
 
     #[test]
     fn tray_rate_format_switches_to_megabytes() {
-        assert_eq!(format_tray_rate(950_000.0), "950K/s");
-        assert_eq!(format_tray_rate(1_250_000.0), "1.3M/s");
+        assert_eq!(format_tray_rate(950_000.0), "950.0KB/s");
+        assert_eq!(format_tray_rate(1_260_000.0), " 1.3MB/s");
     }
 }

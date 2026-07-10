@@ -10,7 +10,7 @@
 10. [x] Render the taskbar indicator red when download is meaningfully higher than upload.
 11. [x] Render the taskbar indicator green when upload is meaningfully higher than download.
 12. [x] Render the taskbar indicator yellow when download and upload are roughly neutral.
-13. [ ] Add a menu bar friendly compact state for when the app is running without the full dashboard open.
+13. [x] Keep Signal running as a launch-at-login menu bar app when the dashboard is closed, without a Dock icon.
 14. [ ] Add a compact summary area that highlights current speed, interface, and health.
 15. [ ] Improve the interfaces panel so the selected interface is obvious and elegant.
 16. [ ] Improve the connectivity panel so each probe feels useful at a glance.

@@ -10,6 +10,9 @@ Signal is a native macOS network monitor built with Tauri, Rust, and React.
 - The tray title shows live download and upload speeds for the selected interface.
 - Left click on the tray opens and focuses the standard app window.
 - The tray menu includes `Open Signal` and `Quit Signal`.
+- Closing the dashboard hides it while monitoring continues in the menu bar.
+- Release builds launch at login without opening the dashboard or adding a Dock icon.
+- Use `Quit Signal` from the tray menu to stop the app completely.
 
 ## Traffic Light Rules
 
