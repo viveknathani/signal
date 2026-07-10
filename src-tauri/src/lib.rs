@@ -277,11 +277,12 @@ fn start_event_reducer(
                 }
             }
 
-            let snapshot = state_guard.clone();
-            drop(state_guard);
-
-            sync_tray_status(&app_handle, &snapshot);
-            let _ = app_handle.emit(APP_STATE_UPDATED_EVENT, &snapshot);
+            sync_tray_status(&app_handle, &state_guard);
+            if dashboard_is_visible(&app_handle) {
+                let snapshot = state_guard.clone();
+                drop(state_guard);
+                emit_dashboard_state_if_visible(&app_handle, &snapshot);
+            }
         }
     });
 }
@@ -438,9 +439,39 @@ fn open_main_window(app: &AppHandle) {
     if let Err(err) = window.show() {
         eprintln!("signal tray: failed to show main window: {err}");
     }
+    sync_dashboard_state(app);
     if let Err(err) = window.set_focus() {
         eprintln!("signal tray: failed to focus main window: {err}");
     }
+}
+
+fn sync_dashboard_state(app: &AppHandle) {
+    let Some(runtime) = app.try_state::<RuntimeHandle>() else {
+        return;
+    };
+    let runtime = runtime.inner().clone();
+    let app_handle = app.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let snapshot = runtime.snapshot().await;
+        emit_dashboard_state_if_visible(&app_handle, &snapshot);
+    });
+}
+
+fn emit_dashboard_state_if_visible(app: &AppHandle, state: &AppState) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.emit(APP_STATE_UPDATED_EVENT, state);
+    }
+}
+
+fn dashboard_is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false)
 }
 
 fn sync_tray_status(app: &AppHandle, state: &AppState) {

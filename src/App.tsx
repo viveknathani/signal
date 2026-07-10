@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useState } from "react";
 import signalMark from "../src-tauri/icons/app-icon.svg";
 import "./App.css";
 import type {
@@ -11,7 +11,6 @@ import type {
 } from "./types";
 
 const APP_STATE_UPDATED_EVENT = "app://state-updated";
-const THROUGHPUT_SAMPLE_EVENT = "app://throughput-sample";
 const PROBE_ORDER = ["Gateway", "Dns", "Internet"] as const;
 const GRAPH_WIDTH = 960;
 const GRAPH_HEIGHT = 240;
@@ -224,6 +223,18 @@ function connectivitySummary(
 function ThroughputGraph({ samples }: { samples: ThroughputSample[] }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
+  function updateHoveredSample(event: React.PointerEvent<SVGRectElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const progress = Math.min(
+      Math.max((event.clientX - bounds.left) / bounds.width, 0),
+      1,
+    );
+    const nextIndex = Math.round(progress * (samples.length - 1));
+    setHoveredIndex((currentIndex) =>
+      currentIndex === nextIndex ? currentIndex : nextIndex,
+    );
+  }
+
   if (samples.length === 0) {
     return (
       <div className="graph-empty">
@@ -299,24 +310,14 @@ function ThroughputGraph({ samples }: { samples: ThroughputSample[] }) {
             y2={GRAPH_HEIGHT - GRAPH_PADDING_BOTTOM}
           />
         ) : null}
-        {samples.map((sample, index) => {
-          const width =
-            (GRAPH_WIDTH - GRAPH_PADDING_LEFT - GRAPH_PADDING_RIGHT) /
-            Math.max(samples.length, 1);
-          const x = sampleX(index, samples.length) - width / 2;
-
-          return (
-            <rect
-              key={sample.timestamp_ms}
-              className="graph-hitbox"
-              x={x}
-              y={0}
-              width={Math.max(width, 8)}
-              height={GRAPH_HEIGHT}
-              onMouseEnter={() => setHoveredIndex(index)}
-            />
-          );
-        })}
+        <rect
+          className="graph-hitbox"
+          x={GRAPH_PADDING_LEFT}
+          y={0}
+          width={GRAPH_WIDTH - GRAPH_PADDING_LEFT - GRAPH_PADDING_RIGHT}
+          height={GRAPH_HEIGHT}
+          onPointerMove={updateHoveredSample}
+        />
         {hoveredSample && hoverX != null ? (
           <>
             <circle
@@ -403,42 +404,37 @@ function ProbeStreakRow({
 
 function App() {
   const [appState, setAppState] = useState<AppState | null>(null);
-  const [lastSample, setLastSample] = useState<ThroughputSample | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const handleAppState = useEffectEvent((nextState: AppState) => {
-    setAppState(nextState);
-    setLastSample(lastItem(nextState.throughput_history));
-  });
-
   useEffect(() => {
-    let mounted = true;
-    let unlistenState: UnlistenFn | null = null;
-    let unlistenThroughput: UnlistenFn | null = null;
+    let disposed = false;
+    const unlisteners: UnlistenFn[] = [];
+
+    function applyAppState(nextState: AppState) {
+      setAppState(nextState);
+    }
 
     async function bootstrap() {
       try {
         const initialState = await invoke<AppState>("get_initial_state");
-        if (!mounted) {
+        if (disposed) {
           return;
         }
 
-        handleAppState(initialState);
+        applyAppState(initialState);
         setLoading(false);
 
-        unlistenState = await listen<AppState>(APP_STATE_UPDATED_EVENT, (event) => {
-          handleAppState(event.payload);
+        const unlistenState = await listen<AppState>(APP_STATE_UPDATED_EVENT, (event) => {
+          applyAppState(event.payload);
         });
-
-        unlistenThroughput = await listen<ThroughputSample>(
-          THROUGHPUT_SAMPLE_EVENT,
-          (event) => {
-            setLastSample(event.payload);
-          },
-        );
+        if (disposed) {
+          unlistenState();
+        } else {
+          unlisteners.push(unlistenState);
+        }
       } catch (cause) {
-        if (!mounted) {
+        if (disposed) {
           return;
         }
 
@@ -450,11 +446,12 @@ function App() {
     bootstrap();
 
     return () => {
-      mounted = false;
-      void unlistenState?.();
-      void unlistenThroughput?.();
+      disposed = true;
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
     };
-  }, [handleAppState]);
+  }, []);
 
   async function selectInterfaceById(interfaceId: string) {
     setError(null);
@@ -488,7 +485,9 @@ function App() {
     );
   }
 
-  const activeSample = appState.latest_interface_snapshot?.throughput ?? lastSample;
+  const activeSample =
+    appState.latest_interface_snapshot?.throughput ??
+    lastItem(appState.throughput_history);
   const throughputSamples = appState.throughput_history;
   const interfaceOptions = selectInterfaceOptions(appState.available_interfaces, appState.selected_interface);
   const summary = connectivitySummary(
