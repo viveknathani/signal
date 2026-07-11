@@ -1,63 +1,56 @@
-# Signal
+# signal
 
-Signal is a native macOS network monitor built with Tauri, Rust, and React.
+[![platform](https://img.shields.io/badge/platform-macOS-121212?style=flat-square&logo=apple&logoColor=white)](https://www.apple.com/macos/)
+[![runtime](https://img.shields.io/badge/runtime-Rust%20%2B%20Tauri-121212?style=flat-square&logo=rust&logoColor=white)](https://tauri.app/)
+[![ci](https://img.shields.io/github/actions/workflow/status/viveknathani/signal/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/viveknathani/signal/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/viveknathani/signal?style=flat-square)](./LICENSE)
 
-## Current Behavior
+signal is network monitoring tool for MacOS, designed to be minimal and beautiful.
 
-- Rust owns the runtime, collectors, reducer, state, and persistence.
-- React renders the dashboard from `get_initial_state()` plus live Tauri events.
-- A macOS menu bar tray is created at startup.
-- The tray title shows live download and upload speeds for the selected interface.
-- Left click on the tray opens and focuses the standard app window.
-- The tray menu includes `Open Signal` and `Quit Signal`.
-- Closing the dashboard hides it while monitoring continues in the menu bar.
-- Release builds launch at login without opening the dashboard or adding a Dock icon.
-- Use `Quit Signal` from the tray menu to stop the app completely.
+<img src="./SCREENSHOT.png" height="650px" width="1000px">
 
-## Traffic Light Rules
+### installation
 
-- `🟢` means download is meaningfully higher than upload.
-- `🔵` means upload is meaningfully higher than download.
-- `🟡` means traffic is roughly balanced or effectively idle.
-- Idle traffic is treated as neutral when both rates are below `2 KB/s`.
-- Balanced traffic is treated as neutral when the delta is within `15%` of the higher side.
+As of now, I haven't setup code signing for this (and probably won't do it for a while). If you're interested in using this app, you will have to clone and build it yourself. See [building](#building).
 
-## Dashboard Data
+### building
 
-- Interface inventory is read from macOS APIs.
-- Throughput is sampled from real interface counters.
-- Connectivity probes track `Gateway`, `Dns`, and `Internet`.
-- In-memory history is bounded to the last 10 minutes.
-- SQLite keeps time-series samples and clears entries older than 2 days in the background.
+System requirements:
 
-## Development
+- macOS only
+- Apple Silicon Mac recommended
+- Xcode Command Line Tools
+- Node.js and Yarn
+- Rust stable toolchain
+- Nightly Rust with `rustfmt` for formatting
 
-- App icons are generated from the single source SVG at `src-tauri/icons/app-icon.svg`:
 
 ```bash
+### App icons are generated from the single source SVG at `src-tauri/icons/app-icon.svg`:
 cargo tauri icon src-tauri/icons/app-icon.svg -o src-tauri/icons
-```
 
-- Start the frontend and Tauri shell:
-
-```bash
+### run in development mode
 cargo tauri dev
+
+### create a production build and install it
+cargo tauri build
 ```
 
-- Format the Rust backend:
+### architecture
 
-```bash
-cargo +nightly fmt --manifest-path src-tauri/Cargo.toml
-```
+Signal is built as a single-writer event-driven runtime.
 
-- Type-check the frontend:
+- Rust owns networking, state, persistence, and app lifecycle.
+- React is a rendering layer that hydrates from `get_initial_state()` and then listens for live Tauri events.
+- Collectors such as throughput, interface, and connectivity samplers are read-only. They observe the selected interface, gather data from macOS, and emit `AppEvent`s.
+- All collector output and configuration changes flow through a single `tokio::sync::mpsc` channel.
+- A single reducer task is the only writer to `AppState`. It processes `AppEvent`s, updates in-memory state, persists time-series samples to SQLite, and emits UI updates.
+- SQLite stores durable history with background cleanup of older samples, while in-memory history is intentionally bounded for live rendering.
 
-```bash
-npm run build
-```
+At a systems level, the app is structured to keep data flow one-way and ownership explicit: many producers, one event queue, one reducer, one source of truth.
 
-- Check the Rust backend:
+### license
 
-```bash
-cargo check --manifest-path src-tauri/Cargo.toml
-```
+[MIT](./LICENSE)
+
+Happy hacking!

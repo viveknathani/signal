@@ -31,7 +31,6 @@ socket2 = "0.6.4"
 core-foundation-sys = "0.8.7"
 
 
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
 lto = true
