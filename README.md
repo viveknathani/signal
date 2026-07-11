@@ -2,7 +2,7 @@
 
 [![platform](https://img.shields.io/badge/platform-macOS-121212?style=flat-square&logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![runtime](https://img.shields.io/badge/runtime-Rust%20%2B%20Tauri-121212?style=flat-square&logo=rust&logoColor=white)](https://tauri.app/)
-[![ci](https://img.shields.io/github/actions/workflow/status/viveknathani/signal/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/viveknathani/signal/actions/workflows/ci.yml)
+[![ci](https://img.shields.io/github/actions/workflow/status/viveknathani/signal/ci.yml?branch=master&style=flat-square&label=ci)](https://github.com/viveknathani/signal/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/viveknathani/signal?style=flat-square)](./LICENSE)
 
 signal is a network monitoring tool for macOS, designed to be minimal and beautiful.
