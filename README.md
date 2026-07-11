@@ -5,7 +5,7 @@
 [![ci](https://img.shields.io/github/actions/workflow/status/viveknathani/signal/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/viveknathani/signal/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/viveknathani/signal?style=flat-square)](./LICENSE)
 
-signal is network monitoring tool for MacOS, designed to be minimal and beautiful.
+signal is network monitoring tool for macOS, designed to be minimal and beautiful.
 
 <img src="./SCREENSHOT.png" height="650px" width="1000px">
 
