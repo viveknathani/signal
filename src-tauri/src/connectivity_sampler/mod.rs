@@ -37,7 +37,11 @@ pub fn start_connectivity_sampler(
                     request,
                 );
 
-                if sender.send(AppEvent::Connectivity(sample)).await.is_err() {
+                let event = AppEvent::Connectivity {
+                    interface_id: interface_id.clone(),
+                    sample,
+                };
+                if sender.send(event).await.is_err() {
                     return;
                 }
             }

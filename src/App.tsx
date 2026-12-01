@@ -1,34 +1,38 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import signalMark from "../src-tauri/icons/app-icon.svg";
 import "./App.css";
+import {
+  buildThroughputPath,
+  formatDisplayValue,
+  formatProbeLabel,
+  formatRate,
+  latestProbe,
+  maxThroughput,
+  PROBE_ORDER,
+  sampleX,
+  sampleY,
+} from "./signal";
 import type {
-  AppState,
   ConnectivitySample,
   NetworkInterface,
   ThroughputSample,
 } from "./types";
+import { useSignalState } from "./useSignalState";
 
-const APP_STATE_UPDATED_EVENT = "app://state-updated";
-const PROBE_ORDER = ["Gateway", "Dns", "Internet"] as const;
 const GRAPH_WIDTH = 960;
 const GRAPH_HEIGHT = 240;
 const GRAPH_PADDING_LEFT = 62;
 const GRAPH_PADDING_RIGHT = 18;
 const GRAPH_PADDING_TOP = 18;
 const GRAPH_PADDING_BOTTOM = 36;
+const GRAPH_PLOT = {
+  left: GRAPH_PADDING_LEFT,
+  right: GRAPH_WIDTH - GRAPH_PADDING_RIGHT,
+  top: GRAPH_PADDING_TOP,
+  bottom: GRAPH_HEIGHT - GRAPH_PADDING_BOTTOM,
+};
 const X_AXIS_TICK_MS = 2 * 60 * 1_000;
-
-function formatRate(bytesPerSecond: number) {
-  const kilobytesPerSecond = bytesPerSecond / 1_000;
-
-  if (kilobytesPerSecond >= 1_000) {
-    return formatDisplayValue(kilobytesPerSecond / 1_000, "MB/s", 1);
-  }
-
-  return formatDisplayValue(kilobytesPerSecond, "KB/s", 1);
-}
 
 function formatClock(timestampMs: number) {
   return new Date(timestampMs).toLocaleTimeString([], { hour12: false });
@@ -58,68 +62,8 @@ function formatLatency(sample: ConnectivitySample | undefined) {
   return `${sample.latency_ms.toFixed(0)} ms`;
 }
 
-function formatProbeLabel(probeId: ConnectivitySample["id"]) {
-  switch (probeId) {
-    case "Gateway":
-      return "Gateway";
-    case "Internet":
-      return "Internet";
-    case "Dns":
-      return "DNS";
-  }
-}
-
 function lastItem<T>(items: T[]) {
   return items.length > 0 ? items[items.length - 1] : null;
-}
-
-function buildThroughputPath(
-  samples: ThroughputSample[],
-  accessor: (sample: ThroughputSample) => number,
-  maxValue: number,
-) {
-  if (samples.length === 0) {
-    return "";
-  }
-
-  const usableHeight = GRAPH_HEIGHT - GRAPH_PADDING_TOP - GRAPH_PADDING_BOTTOM;
-  const xStart = GRAPH_PADDING_LEFT;
-  const usablePlotWidth = GRAPH_WIDTH - GRAPH_PADDING_LEFT - GRAPH_PADDING_RIGHT;
-
-  return samples
-    .map((sample, index) => {
-      const x =
-        xStart +
-        (samples.length === 1
-          ? usablePlotWidth / 2
-          : (index / (samples.length - 1)) * usablePlotWidth);
-      const y =
-        GRAPH_HEIGHT -
-        GRAPH_PADDING_BOTTOM -
-        (Math.max(accessor(sample), 0) / maxValue) * usableHeight;
-
-      return `${index === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
-    })
-    .join(" ");
-}
-
-function sampleX(index: number, count: number) {
-  const usableWidth = GRAPH_WIDTH - GRAPH_PADDING_LEFT - GRAPH_PADDING_RIGHT;
-
-  if (count <= 1) {
-    return GRAPH_PADDING_LEFT + usableWidth / 2;
-  }
-
-  return GRAPH_PADDING_LEFT + (index / (count - 1)) * usableWidth;
-}
-
-function sampleY(value: number, maxValue: number) {
-  const usableHeight = GRAPH_HEIGHT - GRAPH_PADDING_TOP - GRAPH_PADDING_BOTTOM;
-  return (
-    GRAPH_HEIGHT -
-    GRAPH_PADDING_BOTTOM -
-    (Math.max(value, 0) / maxValue) * usableHeight
-  );
 }
 
 function formatAxisRate(bytesPerSecond: number) {
@@ -135,17 +79,6 @@ function formatAxisRate(bytesPerSecond: number) {
   return formatDisplayValue(kilobytesPerSecond, "KB/s", 0);
 }
 
-function formatDisplayValue(value: number, unit: "KB/s" | "MB/s", fractionDigits: number) {
-  const fixed = value.toFixed(fractionDigits);
-  const [whole] = fixed.split(".");
-
-  if (whole.length > 5) {
-    return `${whole.slice(0, 5)}... ${unit}`;
-  }
-
-  return `${fixed} ${unit}`;
-}
-
 function graphTickMarks(samples: ThroughputSample[]) {
   if (samples.length === 0) {
     return [];
@@ -154,7 +87,7 @@ function graphTickMarks(samples: ThroughputSample[]) {
   const firstTimestamp = samples[0].timestamp_ms;
   const lastTimestamp = samples[samples.length - 1].timestamp_ms;
   if (lastTimestamp <= firstTimestamp) {
-    return [{ timestampMs: firstTimestamp, x: sampleX(0, samples.length) }];
+    return [{ timestampMs: firstTimestamp, x: sampleX(GRAPH_PLOT, 0, samples.length) }];
   }
 
   const firstTick = Math.ceil(firstTimestamp / X_AXIS_TICK_MS) * X_AXIS_TICK_MS;
@@ -168,7 +101,7 @@ function graphTickMarks(samples: ThroughputSample[]) {
   }
 
   if (ticks.length === 0) {
-    ticks.push({ timestampMs: firstTimestamp, x: sampleX(0, samples.length) });
+    ticks.push({ timestampMs: firstTimestamp, x: sampleX(GRAPH_PLOT, 0, samples.length) });
   }
 
   return ticks;
@@ -186,10 +119,6 @@ function selectInterfaceOptions(
     ...networkInterface,
     selected: networkInterface.id === selectedInterface,
   }));
-}
-
-function latestProbe(samples: ConnectivitySample[], probeId: ConnectivitySample["id"]) {
-  return [...samples].reverse().find((sample) => sample.id === probeId);
 }
 
 function connectivitySummary(
@@ -243,14 +172,11 @@ function ThroughputGraph({ samples }: { samples: ThroughputSample[] }) {
     );
   }
 
-  const maxValue = Math.max(
-    1,
-    ...samples.flatMap((sample) => [sample.rx_bytes_per_sec, sample.tx_bytes_per_sec]),
-  );
+  const maxValue = maxThroughput(samples);
   const hoveredSample = hoveredIndex == null ? null : samples[hoveredIndex];
-  const downloadPath = buildThroughputPath(samples, (sample) => sample.rx_bytes_per_sec, maxValue);
-  const uploadPath = buildThroughputPath(samples, (sample) => sample.tx_bytes_per_sec, maxValue);
-  const hoverX = hoveredIndex == null ? null : sampleX(hoveredIndex, samples.length);
+  const downloadPath = buildThroughputPath(GRAPH_PLOT, samples, "rx_bytes_per_sec", maxValue);
+  const uploadPath = buildThroughputPath(GRAPH_PLOT, samples, "tx_bytes_per_sec", maxValue);
+  const hoverX = hoveredIndex == null ? null : sampleX(GRAPH_PLOT, hoveredIndex, samples.length);
   const ticks = graphTickMarks(samples);
 
   return (
@@ -323,13 +249,13 @@ function ThroughputGraph({ samples }: { samples: ThroughputSample[] }) {
             <circle
               className="graph-point graph-point-download"
               cx={hoverX}
-              cy={sampleY(hoveredSample.rx_bytes_per_sec, maxValue)}
+              cy={sampleY(GRAPH_PLOT, hoveredSample.rx_bytes_per_sec, maxValue)}
               r={4}
             />
             <circle
               className="graph-point graph-point-upload"
               cx={hoverX}
-              cy={sampleY(hoveredSample.tx_bytes_per_sec, maxValue)}
+              cy={sampleY(GRAPH_PLOT, hoveredSample.tx_bytes_per_sec, maxValue)}
               r={4}
             />
           </>
@@ -403,63 +329,17 @@ function ProbeStreakRow({
 }
 
 function App() {
-  const [appState, setAppState] = useState<AppState | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let disposed = false;
-    const unlisteners: UnlistenFn[] = [];
-
-    function applyAppState(nextState: AppState) {
-      setAppState(nextState);
-    }
-
-    async function bootstrap() {
-      try {
-        const initialState = await invoke<AppState>("get_initial_state");
-        if (disposed) {
-          return;
-        }
-
-        applyAppState(initialState);
-        setLoading(false);
-
-        const unlistenState = await listen<AppState>(APP_STATE_UPDATED_EVENT, (event) => {
-          applyAppState(event.payload);
-        });
-        if (disposed) {
-          unlistenState();
-        } else {
-          unlisteners.push(unlistenState);
-        }
-      } catch (cause) {
-        if (disposed) {
-          return;
-        }
-
-        setError(cause instanceof Error ? cause.message : "Failed to load Signal runtime");
-        setLoading(false);
-      }
-    }
-
-    bootstrap();
-
-    return () => {
-      disposed = true;
-      for (const unlisten of unlisteners) {
-        unlisten();
-      }
-    };
-  }, []);
+  const { appState, error: runtimeError, loading } = useSignalState();
+  const [interfaceError, setInterfaceError] = useState<string | null>(null);
+  const error = runtimeError ?? interfaceError;
 
   async function selectInterfaceById(interfaceId: string) {
-    setError(null);
+    setInterfaceError(null);
 
     try {
       await invoke("set_selected_interface", { interfaceId });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to change interface");
+      setInterfaceError(cause instanceof Error ? cause.message : "Failed to change interface");
     }
   }
 

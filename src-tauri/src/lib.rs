@@ -1,5 +1,7 @@
 mod connectivity_sampler;
 mod interface_reader;
+#[cfg(target_os = "macos")]
+mod menu_bar;
 mod storage;
 mod throughput_sampler;
 pub mod types;
@@ -18,16 +20,11 @@ use crate::types::InterfaceStatus;
 use crate::types::NetworkInterface;
 use crate::types::NetworkInterfaceSnapshot;
 use crate::types::ThroughputSample;
+use serde::Deserialize;
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::menu::MenuBuilder;
-use tauri::menu::MenuItemBuilder;
-use tauri::menu::PredefinedMenuItem;
-use tauri::tray::MouseButton;
-use tauri::tray::MouseButtonState;
 use tauri::tray::TrayIconBuilder;
-use tauri::tray::TrayIconEvent;
 use tauri::AppHandle;
 use tauri::Emitter;
 use tauri::Manager;
@@ -42,8 +39,7 @@ const CONNECTIVITY_SAMPLE_INTERVAL_MS: i64 = 5_000;
 const SAMPLE_RETENTION_WINDOW_MS: i64 = 2 * 24 * 60 * 60 * 1_000;
 const SAMPLE_RETENTION_CLEANUP_INTERVAL_SECS: u64 = 60 * 60;
 const TRAY_ID: &str = "throughput-status";
-const TRAY_MENU_OPEN_ID: &str = "open-dashboard";
-const TRAY_MENU_QUIT_ID: &str = "quit-signal";
+const DASHBOARD_LABEL: &str = "main";
 const HIDDEN_LAUNCH_ARG: &str = "--hidden";
 const TRAY_IDLE_THRESHOLD_BYTES_PER_SEC: f64 = 2_000.0;
 const TRAY_NEUTRAL_RATIO_THRESHOLD: f64 = 0.15;
@@ -230,10 +226,20 @@ fn start_event_reducer(
 
             match event {
                 AppEvent::Config(ConfigEvent::SelectedInterfaceChanged(interface_id)) => {
+                    let previous_interface = state_guard.selected_interface.clone();
                     state_guard.select_interface(interface_id.clone());
 
                     if state_guard.selected_interface.as_deref() == Some(interface_id.as_str()) {
                         let _ = store.save_selected_interface(Some(&interface_id));
+
+                        if state_guard.selected_interface != previous_interface {
+                            state_guard.connectivity_history = store
+                                .load_recent_connectivity_samples(
+                                    Some(&interface_id),
+                                    connectivity_history_limit(),
+                                )
+                                .unwrap_or_default();
+                        }
 
                         if let Ok(snapshot) = interface_reader.read_interface(&interface_id) {
                             state_guard.latest_interface_snapshot = Some(snapshot);
@@ -261,9 +267,15 @@ fn start_event_reducer(
 
                     let _ = app_handle.emit(THROUGHPUT_SAMPLE_EVENT, &sample);
                 }
-                AppEvent::Connectivity(sample) => {
-                    let selected_interface = state_guard.selected_interface.as_deref();
-                    let _ = store.insert_connectivity_sample(selected_interface, &sample);
+                AppEvent::Connectivity {
+                    interface_id,
+                    sample,
+                } => {
+                    if state_guard.selected_interface.as_deref() != Some(interface_id.as_str()) {
+                        continue;
+                    }
+
+                    let _ = store.insert_connectivity_sample(Some(&interface_id), &sample);
                     state_guard.connectivity_history.push(sample.clone());
                     trim_connectivity_history(&mut state_guard.connectivity_history);
 
@@ -273,16 +285,16 @@ fn start_event_reducer(
                     }
                 }
                 AppEvent::InterfaceSnapshot(snapshot) => {
-                    state_guard.latest_interface_snapshot = Some(snapshot);
+                    if state_guard.selected_interface.as_deref() == Some(snapshot.id.as_str()) {
+                        state_guard.latest_interface_snapshot = Some(snapshot);
+                    }
                 }
             }
 
             sync_tray_status(&app_handle, &state_guard);
-            if dashboard_is_visible(&app_handle) {
-                let snapshot = state_guard.clone();
-                drop(state_guard);
-                emit_dashboard_state_if_visible(&app_handle, &snapshot);
-            }
+            emit_state_if_visible(&app_handle, DASHBOARD_LABEL, &state_guard);
+            #[cfg(target_os = "macos")]
+            emit_state_if_visible(&app_handle, menu_bar::LABEL, &state_guard);
         }
     });
 }
@@ -389,6 +401,35 @@ fn trim_history_by_time<T>(items: &mut Vec<T>, timestamp_ms: impl Fn(&T) -> i64)
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Signal")
+        .title(tray_title(None, None));
+
+    #[cfg(target_os = "macos")]
+    let tray = tray.on_tray_icon_event(menu_bar::handle_tray_event);
+
+    #[cfg(not(target_os = "macos"))]
+    let tray = with_tray_menu(app, tray)?;
+
+    tray.build(app)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn with_tray_menu(
+    app: &tauri::App,
+    tray: TrayIconBuilder<tauri::Wry>,
+) -> tauri::Result<TrayIconBuilder<tauri::Wry>> {
+    use tauri::menu::MenuBuilder;
+    use tauri::menu::MenuItemBuilder;
+    use tauri::menu::PredefinedMenuItem;
+    use tauri::tray::MouseButton;
+    use tauri::tray::MouseButtonState;
+    use tauri::tray::TrayIconEvent;
+
+    const TRAY_MENU_OPEN_ID: &str = "open-dashboard";
+    const TRAY_MENU_QUIT_ID: &str = "quit-signal";
+
     let open_item = MenuItemBuilder::with_id(TRAY_MENU_OPEN_ID, "Open Signal").build(app)?;
     let quit_item = MenuItemBuilder::with_id(TRAY_MENU_QUIT_ID, "Quit Signal").build(app)?;
     let menu = MenuBuilder::new(app)
@@ -399,36 +440,28 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .item(&PredefinedMenuItem::hide(app, Some("Hide Signal"))?)
         .build()?;
 
-    let app_handle = app.handle().clone();
-    let tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+    Ok(tray
         .menu(&menu)
-        .tooltip("Signal")
-        .title(tray_title(None, None))
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             TRAY_MENU_OPEN_ID => open_main_window(app),
             TRAY_MENU_QUIT_ID => app.exit(0),
             _ => {}
         })
-        .on_tray_icon_event(move |_tray, event| {
-            if matches!(
-                event,
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }
-            ) {
-                open_main_window(&app_handle);
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                open_main_window(tray.app_handle());
             }
-        });
-
-    tray_builder.build(app)?;
-    Ok(())
+        }))
 }
 
 fn open_main_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(DASHBOARD_LABEL) else {
         eprintln!("signal tray: failed to find main window");
         return;
     };
@@ -439,13 +472,13 @@ fn open_main_window(app: &AppHandle) {
     if let Err(err) = window.show() {
         eprintln!("signal tray: failed to show main window: {err}");
     }
-    sync_dashboard_state(app);
+    sync_window_state(app, DASHBOARD_LABEL);
     if let Err(err) = window.set_focus() {
         eprintln!("signal tray: failed to focus main window: {err}");
     }
 }
 
-fn sync_dashboard_state(app: &AppHandle) {
+fn sync_window_state(app: &AppHandle, label: &'static str) {
     let Some(runtime) = app.try_state::<RuntimeHandle>() else {
         return;
     };
@@ -453,25 +486,19 @@ fn sync_dashboard_state(app: &AppHandle) {
     let app_handle = app.clone();
 
     tauri::async_runtime::spawn(async move {
-        let snapshot = runtime.snapshot().await;
-        emit_dashboard_state_if_visible(&app_handle, &snapshot);
+        let state = runtime.state.read().await;
+        emit_state_if_visible(&app_handle, label, &state);
     });
 }
 
-fn emit_dashboard_state_if_visible(app: &AppHandle, state: &AppState) {
-    let Some(window) = app.get_webview_window("main") else {
+fn emit_state_if_visible(app: &AppHandle, label: &str, state: &AppState) {
+    let Some(window) = app.get_webview_window(label) else {
         return;
     };
 
     if window.is_visible().unwrap_or(false) {
-        let _ = window.emit(APP_STATE_UPDATED_EVENT, state);
+        let _ = app.emit_to(label, APP_STATE_UPDATED_EVENT, state);
     }
-}
-
-fn dashboard_is_visible(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .and_then(|window| window.is_visible().ok())
-        .unwrap_or(false)
 }
 
 fn sync_tray_status(app: &AppHandle, state: &AppState) {
@@ -483,7 +510,14 @@ fn sync_tray_status(app: &AppHandle, state: &AppState) {
         .latest_interface_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.throughput.as_ref())
-        .or_else(|| state.throughput_history.last());
+        .or_else(|| {
+            let selected_interface = state.selected_interface.as_deref()?;
+            state
+                .throughput_history
+                .iter()
+                .rev()
+                .find(|sample| sample.interface_id == selected_interface)
+        });
     let _ = tray.set_title(Some(&tray_title(
         state.latest_interface_snapshot.as_ref(),
         last_sample,
@@ -569,6 +603,35 @@ async fn set_selected_interface(
     runtime.set_selected_interface(interface_id).await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum MenuBarAction {
+    Open,
+    Hide,
+    Dismiss,
+    Quit,
+}
+
+#[tauri::command]
+fn menu_bar_action(app: AppHandle, action: MenuBarAction) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window(menu_bar::LABEL) {
+        window.hide().map_err(|err| err.to_string())?;
+    }
+
+    match action {
+        MenuBarAction::Open => open_main_window(&app),
+        MenuBarAction::Hide => {
+            if let Some(window) = app.get_webview_window(DASHBOARD_LABEL) {
+                window.hide().map_err(|err| err.to_string())?;
+            }
+        }
+        MenuBarAction::Dismiss => {}
+        MenuBarAction::Quit => app.exit(0),
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -609,6 +672,9 @@ pub fn run() {
             app.manage(runtime);
             sync_tray_status(&app.handle().clone(), &initial_state);
 
+            #[cfg(target_os = "macos")]
+            menu_bar::build(app.handle())?;
+
             if !std::env::args().any(|arg| arg == HIDDEN_LAUNCH_ARG) {
                 open_main_window(app.handle());
             }
@@ -616,7 +682,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
+            if window.label() == DASHBOARD_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     if let Err(err) = window.hide() {
@@ -624,10 +690,18 @@ pub fn run() {
                     }
                 }
             }
+
+            #[cfg(target_os = "macos")]
+            if window.label() == menu_bar::LABEL && matches!(event, WindowEvent::Focused(false)) {
+                if let Err(err) = window.hide() {
+                    eprintln!("signal tray: failed to dismiss menu bar popover: {err}");
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
-            set_selected_interface
+            set_selected_interface,
+            menu_bar_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

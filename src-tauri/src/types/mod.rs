@@ -5,7 +5,10 @@ use serde::Serialize;
 pub enum AppEvent {
     Config(ConfigEvent),
     Throughput(ThroughputSample),
-    Connectivity(ConnectivitySample),
+    Connectivity {
+        interface_id: String,
+        sample: ConnectivitySample,
+    },
     InterfaceSnapshot(NetworkInterfaceSnapshot),
 }
 

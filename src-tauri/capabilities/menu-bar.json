@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "menu-bar",
+  "description": "Live state events for the Signal menu bar popover",
+  "windows": ["menu-bar"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
